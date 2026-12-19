@@ -1,0 +1,9 @@
+# Same Python dependencies as ../loader/requirements.txt
+# (keystone assembles the Thumb code, capstone checks it,
+# unicorn is tests-only).  GRID, PIXEL, AF and REMOTE
+# additionally need clang + ld.lld + nm on PATH for their C
+# cores (byte-identity with clang 23.1.8; the other five
+# packages are unaffected), and the
+# C host tests need a host cc.  sound/make_shutter_wavs.py is
+# optional and needs numpy + scipy.
+-r ../loader/requirements.txt

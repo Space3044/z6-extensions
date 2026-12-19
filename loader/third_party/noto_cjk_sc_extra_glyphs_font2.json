@@ -1,0 +1,16 @@
+{
+ "font": "Noto Sans CJK SC; Version 2.004;hotconv 1.0.118;makeotfexe 2.5.65603",
+ "fonts": {
+  "2": {
+   "阱": "120003000c075007a0008306a0fc5d004f00252a4f529292fcffff1fc97f34000040c184c180d180c180c0408040004080c040004080408040804080408040804080408040810040c2400080408040c080408040a0003906d50100160667c3d37bff8dcbfeca7eff737dff4a19ff009e00aadb7fffd3e0d5e3baf6dffcb200dd02fe1cee52ed1f25fc40fe1b022d0417101a10135000330056b4d9008d7c2f775c1401216ef7fe00008bf96eff00740534058afe0000affefe90780100f6fdd503940000007bfe7601000087019600000079fee600000071ff1aff00003ffe020100006ffffefe000028fd6aff0000d80281fe00f46cffb6f7fe66ff17ff7aff9eee1aba44e510b1007f8e00410114ba000eff00009100fb0000027000510109ff00008f00f70000"
+  }
+ },
+ "note": "characters outside GB2312 level 1, stock Z6/Z30 font 2 and the vendored WL-Z30 extra table, converted by tools/build_noto_glyphs.py with WL's method and placement; converted glyph records only, no font file",
+ "placement": {
+  "dx": -4.127353776692379,
+  "dy": -35.613336076835616,
+  "x_scale": 2.0549128777248833,
+  "y_scale": 2.043515048736919
+ },
+ "source": "Noto Sans CJK SC Regular (SIL OFL 1.1), outlines converted for the stock Simplified UI font 2; see OFL-Noto-CJK.txt"
+}

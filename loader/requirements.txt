@@ -1,0 +1,5 @@
+# Verified with Python 3.12.3 (2026-12-18, byte-exact rebuild)
+keystone-engine==0.9.2
+capstone==5.0.9
+# tests only
+unicorn==2.1.4

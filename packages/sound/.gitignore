@@ -1,0 +1,7 @@
+# packages/sound only. No audio is tracked: the Freesound
+# recordings keep their own licences (see ATTRIBUTION.md, one is
+# non-commercial) and the card WAVs are user-supplied. Local
+# copies may sit in local/ (original downloads, with the
+# processed card files in local/SHUTTER/); the root *.wav/*.WAV
+# rules already cover them, this covers any other format too.
+/local/

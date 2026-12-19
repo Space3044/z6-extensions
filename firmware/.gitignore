@@ -1,0 +1,9 @@
+# Everything in this directory is user-supplied Nikon material
+# (stock firmware containers and the extracted Z6 EG) except
+# the documentation.  Nikon copyright; never tracked, never
+# redistributed.  Local copies stay here for local builds.
+# See README.md for what to supply and the SHA-256 values.
+*
+!.gitignore
+!README.md
+!AGENTS.md

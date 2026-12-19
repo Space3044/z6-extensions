@@ -1,0 +1,175 @@
+diff --git a/qemu/nikon-z6.c b/qemu/nikon-z6.c
+index 961b308..0c5c6e3 100644
+--- a/qemu/nikon-z6.c
++++ b/qemu/nikon-z6.c
+@@ -17,6 +17,9 @@
+ #include "qemu/host-utils.h"
+ #include "target/arm/cpu.h"
+ #include "system/runstate.h"
++#include "exec/cpu-common.h"
++#include <fcntl.h>
++#include <unistd.h>
+ #include "nikon-gpu.h"
+ #include "nikon-isp-pixels.h"
+ #include "nikon-z6-profile.h"
+@@ -176,8 +179,23 @@ typedef struct NikonLabState {
+     bool z6_profile;
+     unsigned z6_unknown_count;
+     unsigned z6_raw_config_count;
++    /* Virtual card (loader-research sd-sim): host-backed sector device
++     * behind a simple MMIO window, enabled by Z6_VCARD_IMAGE. The guest
++     * sector stub (injected at the FS volume function table) programs
++     * LBA/BUF/COUNT and writes CMD; transfer is synchronous. This models
++     * no real controller: the Z6 card slot is PCIe/NVMe (see
++     * loader-research/storage-stack.md), which this bypasses. */
++    int vcard_fd;
++    uint32_t vcard_sectors;
++    uint32_t vcard_lba, vcard_buf, vcard_count;
++    int32_t vcard_status;
++    unsigned vcard_ops;
++    bool vcard_eg_ram;
+ } NikonLabState;
+ 
++#define Z6_VCARD_BASE 0x2e000000u
++#define Z6_VCARD_SIZE 0x1000u
++
+ static bool nikon_copy_ram_range(uint32_t addr, uint64_t len);
+ static void nikon_image_process_schedule(NikonLabState *s);
+ static bool nikon_image_process_ready(NikonLabState *s);
+@@ -3131,11 +3149,80 @@ static bool nikon_recovery_config_access(NikonLabState *s, hwaddr addr, unsigned
+     return false;
+ }
+ 
++/* Virtual-card MMIO: +0x00 magic 'VCAR', +0x04 capacity (sectors),
++ * +0x08 LBA, +0x0c guest buffer address, +0x10 sector count,
++ * +0x14 CMD (1=read, 2=write, synchronous), +0x18 status (0 or <0),
++ * +0x1c completed op count. Guest buffer addresses are physical in this
++ * machine model (RAM windows are mapped at their software addresses). */
++static bool nikon_vcard_access(NikonLabState *s, hwaddr addr, unsigned size,
++                               bool write, uint64_t *value)
++{
++    if (s->vcard_fd < 0 || addr < Z6_VCARD_BASE ||
++        addr >= Z6_VCARD_BASE + Z6_VCARD_SIZE || size != 4) {
++        return false;
++    }
++    unsigned off = addr - Z6_VCARD_BASE;
++    if (!write) {
++        switch (off) {
++        case 0x00: *value = 0x52414356; break; /* 'VCAR' */
++        case 0x04: *value = s->vcard_sectors; break;
++        case 0x08: *value = s->vcard_lba; break;
++        case 0x0c: *value = s->vcard_buf; break;
++        case 0x10: *value = s->vcard_count; break;
++        case 0x18: *value = (uint32_t)s->vcard_status; break;
++        case 0x1c: *value = s->vcard_ops; break;
++        default: *value = 0; break;
++        }
++        return true;
++    }
++    uint32_t v = *value;
++    switch (off) {
++    case 0x08: s->vcard_lba = v; break;
++    case 0x0c: s->vcard_buf = v; break;
++    case 0x10: s->vcard_count = v; break;
++    case 0x14: {
++        uint64_t bytes = (uint64_t)s->vcard_count * 512;
++        s->vcard_status = 0;
++        if ((v != 1 && v != 2) || s->vcard_count == 0 ||
++            s->vcard_count > 0x10000 ||
++            (uint64_t)s->vcard_lba + s->vcard_count > s->vcard_sectors) {
++            s->vcard_status = -22; /* -EINVAL */
++        } else {
++            g_autofree uint8_t *buf = g_malloc(bytes);
++            off_t file_off = (off_t)s->vcard_lba * 512;
++            if (v == 1) {
++                if (pread(s->vcard_fd, buf, bytes, file_off) != (ssize_t)bytes) {
++                    s->vcard_status = -5; /* -EIO */
++                } else {
++                    cpu_physical_memory_write(s->vcard_buf, buf, bytes);
++                }
++            } else {
++                cpu_physical_memory_read(s->vcard_buf, buf, bytes);
++                if (pwrite(s->vcard_fd, buf, bytes, file_off) != (ssize_t)bytes ||
++                    fdatasync(s->vcard_fd) != 0) {
++                    s->vcard_status = -5;
++                }
++            }
++        }
++        s->vcard_ops++;
++        fprintf(stderr, "Z6_VCARD %s lba=%u count=%u buf=0x%08x status=%d "
++                "ops=%u pc=0x%08x\n", v == 1 ? "read" : v == 2 ? "write" : "badcmd",
++                s->vcard_lba, s->vcard_count, s->vcard_buf, s->vcard_status,
++                s->vcard_ops,
++                current_cpu ? ARM_CPU(current_cpu)->env.regs[15] : 0);
++        break;
++    }
++    default: break;
++    }
++    return true;
++}
++
+ static uint64_t nikon_unknown_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     NikonLabState *s = opaque;
+     int index = nikon_early_index(addr);
+     uint64_t fill_value = 0;
++    if (nikon_vcard_access(s, addr, size, false, &fill_value)) { return fill_value; }
+     if (nikon_exmcu_access(s, addr, size, false, &fill_value)) { return fill_value; }
+     if (nikon_capture_control_access(s, addr, size, false, &fill_value)) { return fill_value; }
+     if (nikon_capture_irq_access(s, addr, size, false, &fill_value)) { return fill_value; }
+@@ -3237,6 +3324,7 @@ static uint64_t nikon_unknown_read(void *opaque, hwaddr addr, unsigned size)
+ static void nikon_unknown_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+ {
+     NikonLabState *s = opaque;
++    if (nikon_vcard_access(s, addr, size, true, &value)) { return; }
+     if (nikon_capture_control_access(s, addr, size, true, &value)) { return; }
+     if (nikon_exmcu_access(s, addr, size, true, &value)) { return; }
+     if (nikon_capture_irq_access(s, addr, size, true, &value)) { return; }
+@@ -3372,6 +3460,31 @@ static void nikon_z6_init(MachineState *machine)
+     const bool pattern = false, recovery_profile = true;
+     const unsigned driver_fifo_depth = nikon_z6_profile.serial_fifo_depth;
+     NikonLabState *s = g_new0(NikonLabState, 1);
++    s->vcard_fd = -1;
++    {
++        const char *vcard = getenv("Z6_VCARD_IMAGE");
++        if (vcard && *vcard) {
++            struct stat st;
++            s->vcard_fd = open(vcard, O_RDWR);
++            if (s->vcard_fd < 0 || fstat(s->vcard_fd, &st) != 0 ||
++                st.st_size <= 0 || st.st_size % 512 != 0) {
++                error_report("Z6_VCARD_IMAGE: cannot open %s as a "
++                             "512-byte-sector image", vcard);
++                exit(2);
++            }
++            s->vcard_sectors = st.st_size / 512;
++            fprintf(stderr, "Z6_VCARD_IMAGE path=%s sectors=%u "
++                    "mmio=0x%08x diagnostic_only=1\n",
++                    vcard, s->vcard_sectors, Z6_VCARD_BASE);
++        }
++        /* Probe support: map MAIN as RAM so guest writes to the EG code
++         * area land. Default remains ROM. This says nothing about the
++         * real camera, where EG writability is the open question. */
++        s->vcard_eg_ram = g_strcmp0(getenv("Z6_VCARD_EG_RAM"), "1") == 0;
++        if (s->vcard_eg_ram) {
++            fprintf(stderr, "Z6_VCARD_EG_RAM main_region=ram diagnostic_only=1\n");
++        }
++    }
+     s->model = &nikon_z6_profile;
+     s->z6_profile = true;
+     s->boot_profile = boot_profile;
+@@ -3542,8 +3655,13 @@ static void nikon_z6_init(MachineState *machine)
+     memory_region_init_io(&s->unknown, OBJECT(machine), &nikon_unknown_ops,
+                           s, "z6-lab-unmodeled", UINT64_C(0x100000000));
+     memory_region_add_subregion_overlap(sysmem, 0, &s->unknown, -100);
+-    memory_region_init_rom(&s->main_rom, NULL, "z6-main-rom",
+-                           0x02000000, &error_fatal);
++    if (s->vcard_eg_ram) {
++        memory_region_init_ram(&s->main_rom, NULL, "z6-main-ram",
++                               0x02000000, &error_fatal);
++    } else {
++        memory_region_init_rom(&s->main_rom, NULL, "z6-main-rom",
++                               0x02000000, &error_fatal);
++    }
+     memory_region_add_subregion(sysmem, s->model->main_base, &s->main_rom);
+     /* Z6 software RAM windows are mapped above; native PTEs remain in use. */
+     

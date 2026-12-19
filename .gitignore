@@ -1,0 +1,60 @@
+# Clean public repository: source and documentation only.
+#
+# Nikon firmware, extracted EG images, modified firmware and
+# feature-package binaries are NOT tracked, wherever they sit.
+# Local copies stay on disk for local builds; they are excluded
+# here and in firmware/.gitignore and releases/.gitignore, which
+# carry the directory-specific rules and the reasons.
+#
+# Patterns are deliberately scoped, not repository-wide binary
+# globs: a bare *.PATCH would, on a case-insensitive filesystem,
+# also swallow emulator/patches/*.patch (source), and a bare
+# *.json or *.bin would hide source data.  Loader and emulator
+# keep their own local rules for their build outputs.
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Build output directories
+/packages/build/
+/loader/build/
+/build/
+
+# Compiler intermediates
+*.o
+*.elf
+*.d
+
+# Camera card contents, logs and captures: local test data,
+# never source.  (WL.LOG / REMOTE.LOG, *.CFG, PIXELCAL.DAT,
+# photos, user-supplied shutter WAVs.)
+/Z6/
+*.LOG
+*.log
+PIXELCAL.DAT
+*.NEF
+*.nef
+*.WAV
+*.wav
+
+# Credentials and key material of any kind.  None belongs in
+# this repository; firmware extraction keys are not part of
+# the project (see firmware/README.md).
+key.json
+*.key
+*.pem
+.env
+.env.*
+
+# Editor / OS / temporary files
+*~
+*.swp
+*.swo
+*.tmp
+*.orig
+*.rej
+.DS_Store
+Thumbs.db

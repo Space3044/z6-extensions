@@ -1,0 +1,6 @@
+# Only merged-watchface/home_text_images.py needs the first two; lupa is only
+# for tests/test_lua.py. build_z6.py and the other host tests are
+# standard library only (plus clang/LLVM and a host C compiler).
+Pillow
+fonttools
+lupa

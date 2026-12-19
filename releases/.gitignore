@@ -1,0 +1,25 @@
+# Release binaries are not distributed with this repository:
+# EG162080.BIN is modified Nikon firmware, and the *.PATCH
+# feature packages are rebuilt locally against the builder's
+# own loader manifest.  What stays tracked is the record:
+# README.md, HISTORY.md, release-manifest.json (addresses,
+# sizes, hashes, resident fingerprint), SHA256SUMS and the
+# Noto OFL text, so a local rebuild can be checked byte for
+# byte against the published batch.
+#
+# loader-manifest.json is excluded for a different reason: the
+# builder writes the absolute local output path into it
+# ("loader_eg"), so it is neither publishable as-is nor
+# reproducible across machines.  Every build regenerates it;
+# package builds must use the manifest from their own loader
+# build.  Its line in SHA256SUMS records the original build
+# only and will not match elsewhere.
+#
+# *.PATCH is scoped to this directory on purpose: a
+# repository-wide pattern would also match source patches
+# under emulator/ on case-insensitive filesystems.
+*.BIN
+*.bin
+*.bi
+*.PATCH
+loader-manifest.json

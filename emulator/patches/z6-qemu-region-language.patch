@@ -1,0 +1,249 @@
+diff --git a/qemu/nikon-z6.c b/qemu/nikon-z6.c
+index e1ae0ce..0417a12 100644
+--- a/qemu/nikon-z6.c
++++ b/qemu/nikon-z6.c
+@@ -39,6 +39,8 @@ typedef struct NikonLabState {
+     const NikonZ6Profile *model;
+     MemoryRegion main_rom;
+     MemoryRegion main_tail;
++    MemoryRegion region_flash;
++    int region_code;
+     uint32_t main_source_end;
+     MemoryRegion z6_ram[22], z6_ram_alias[22];
+     MemoryRegion unknown;
+@@ -207,6 +209,22 @@ typedef struct NikonLabState {
+ #define Z6_MAIN_WINDOW_BYTES 0x02000000u
+ #define Z6_MAIN_FLASH_END 0x14000000u
+ 
++/* Region partition (z6-extensions): persistent item 0x33, the sales
++ * region code, lives in flash partition 19 (physical 0x133e0000,
++ * 0x20000 bytes); its first little-endian word is the code and the
++ * firmware reloads it from flash on every query.  The model has no
++ * such flash, so reads return absent-flash 0xFF and the firmware
++ * falls back to region 4 (Europe; no Simplified Chinese entry).
++ * Only an explicit Z6_REGION (0..10) backs the partition: erased
++ * 0xFF except that first word (the second word's meaning is unknown
++ * and stays 0xFF).  It is RAM, not ROM, so firmware writes land
++ * instead of faulting or vanishing, but nothing persists across
++ * processes.  Unset, no region is created and absent-flash behaviour
++ * is byte-for-byte the upstream one.  Region 9 is the China list
++ * (English, Simplified Chinese, Traditional Chinese). */
++#define Z6_REGION_FLASH_BASE 0x133e0000u
++#define Z6_REGION_FLASH_BYTES 0x20000u
++
+ #define Z6_VCARD_BASE 0x2e000000u
+ #define Z6_VCARD_SIZE 0x1000u
+ 
+@@ -3498,6 +3516,18 @@ static void nikon_z6_init(MachineState *machine)
+         if (s->vcard_eg_ram) {
+             fprintf(stderr, "Z6_VCARD_EG_RAM main_region=ram diagnostic_only=1\n");
+         }
++        s->region_code = -1;
++        const char *region = getenv("Z6_REGION");
++        if (region && *region) {
++            char *end = NULL;
++            long value = strtol(region, &end, 10);
++            if (!end || *end || value < 0 || value > 10) {
++                error_report("Z6_REGION: expected an integer 0..10, got %s",
++                             region);
++                exit(2);
++            }
++            s->region_code = value;
++        }
+     }
+     s->model = &nikon_z6_profile;
+     s->main_source_end = s->model->main_base + Z6_MAIN_WINDOW_BYTES;
+@@ -3678,6 +3708,21 @@ static void nikon_z6_init(MachineState *machine)
+                                Z6_MAIN_WINDOW_BYTES, &error_fatal);
+     }
+     memory_region_add_subregion(sysmem, s->model->main_base, &s->main_rom);
++    if (s->region_code >= 0) {
++        /* A normal subregion wins over the -100 unknown overlap, so
++         * this partition reads as programmed flash while everything
++         * around it stays absent-flash 0xFF. */
++        memory_region_init_ram(&s->region_flash, NULL, "z6-region-flash-ram",
++                               Z6_REGION_FLASH_BYTES, &error_fatal);
++        uint8_t *flash = memory_region_get_ram_ptr(&s->region_flash);
++        memset(flash, 0xff, Z6_REGION_FLASH_BYTES);
++        stl_le_p(flash, s->region_code);
++        memory_region_add_subregion(sysmem, Z6_REGION_FLASH_BASE,
++                                    &s->region_flash);
++        fprintf(stderr, "Z6_REGION code=%d partition19=0x%08x+%#x "
++                "ram_nonpersistent=1\n", s->region_code,
++                Z6_REGION_FLASH_BASE, Z6_REGION_FLASH_BYTES);
++    }
+     /* Z6 software RAM windows are mapped above; native PTEs remain in use. */
+     
+     if (recovery_profile) {
+@@ -3723,6 +3768,17 @@ static void nikon_z6_init(MachineState *machine)
+                          "%u bytes)", Z6_MAIN_FLASH_END - s->model->main_base);
+             exit(1);
+         }
++        if (s->region_code >= 0 &&
++            s->model->main_base + length > Z6_REGION_FLASH_BASE) {
++            /* The oversize bound alone would let a tail run into
++             * partition 19; with the partition backed that overlap
++             * is ambiguous, so refuse it instead of picking a winner. */
++            error_report("Z6_REGION: firmware tail ends at 0x%08x, inside "
++                         "partition 19 at 0x%08x",
++                         (unsigned)(s->model->main_base + length),
++                         Z6_REGION_FLASH_BASE);
++            exit(1);
++        }
+         if (length > Z6_MAIN_WINDOW_BYTES) {
+             /* Map exactly the excess.  A normal subregion wins over the
+              * -100 unknown overlap, so the tail reads as payload while
+diff --git a/tools/interactive.py b/tools/interactive.py
+index ee4e9fe..f1aac26 100644
+--- a/tools/interactive.py
++++ b/tools/interactive.py
+@@ -61,6 +61,90 @@ def checked_firmware(path, allow_modified=False, expected_sha256=None):
+     return digest
+ 
+ 
++# Region and language (z6-extensions).  The language list comes from
++# the sales region code in flash partition 19 (persistent item 0x33,
++# first word at 0x133e0000); the model has no such flash, so absent
++# 0xFF makes the firmware fall back to region 4 (Europe, no Simplified
++# Chinese entry).  Z6_REGION in the machine backs that partition only
++# when set (see qemu/nikon-z6.c).  Region 9 is the China list
++# (English 4, Simplified Chinese 26, Traditional Chinese 27), but a
++# legal stored language is not reset, so the guest still boots in
++# English until Simplified Chinese is selected; the stock selection
++# thunk writes setting 0x1100 and switches the GUI resource.  It is
++# called right after system-state initialization in the assisted
++# boot: measured 2026-12-19, the earlier image-memory checkpoint
++# hangs inside the thunk (settings/GUI not ready, GUI resource 0),
++# while this checkpoint and every later one (virtual power, both
++# menu-idle stops) select cleanly and survive boot.  The earliest
++# safe point is used so the selection precedes card feature-package
++# and menu-host registration by the widest margin.  No selection
++# means no environment variable and no guest call at all.
++LANGUAGES = {'zh-CN': {'region': 9, 'code': 26, 'gui_resource': 8,
++                       'select': 0x104c7b64}}
++REGION_GETTER = 0x101f62d2        # reloads partition 19 from flash
++LANGUAGE_RAM = 0xc24dd0a8         # current language code
++GUI_RESOURCE_RAM = 0xc180f1bc
++
++
++def add_language_arguments(parser):
++    parser.add_argument('--language', choices=sorted(LANGUAGES), default=None,
++                        help='Boot in this language: backs the matching sales-region '
++                             'flash partition and selects it during assisted boot '
++                             '(zh-CN: region 9, Simplified Chinese). Default: '
++                             'absent region flash, upstream behaviour')
++    parser.add_argument('--region', type=int, default=None, metavar='0..10',
++                        help='Back flash partition 19 with this sales region code '
++                             'without selecting a language (research; must agree '
++                             'with --language when both are given)')
++
++
++def resolve_language(language=None, region=None):
++    """None for upstream behaviour, else {'language', 'region', ...}."""
++    if language is not None and language not in LANGUAGES:
++        raise ValueError(f'Unknown language {language!r}; choices: '
++                         + ', '.join(sorted(LANGUAGES)))
++    if region is not None and region not in range(11):
++        raise ValueError(f'Region must be an integer 0..10, got {region!r}')
++    if language is None:
++        return None if region is None else {'language': None, 'region': region}
++    selection = {'language': language, **LANGUAGES[language]}
++    if region is not None and region != selection['region']:
++        raise ValueError(f"--language {language} is region "
++                         f"{selection['region']}, not --region {region}")
++    return selection
++
++
++def apply_language(remote, packet, selection, audit=None):
++    """Verify the backed region, then select the language if asked.
++
++    Called at one fixed assisted-boot checkpoint by both entry points
++    (this web UI and scripts/menu_walk.py); see the timing note above.
++    Region-only selections verify the flash and change nothing else.
++    """
++    if selection is None:
++        return packet
++    result = call_fixture(remote, packet, REGION_GETTER, bytes(8), [])
++    packet = 'T05thread:' + result['return_cpu'] + ';'
++    if int(result['return_r0'], 16) != selection['region']:
++        raise RuntimeError(f"Region flash read back {result['return_r0']}, "
++                           f"expected {selection['region']}")
++    record = {'kind': 'region-language', 'region': selection['region'],
++              'language': selection['language'], 'region_getter': result}
++    if selection['language'] is not None:
++        result = call_fixture(remote, packet, selection['select'], bytes(8), [])
++        packet = 'T05thread:' + result['return_cpu'] + ';'
++        code = int.from_bytes(remote.memory(LANGUAGE_RAM, 4), 'little')
++        gui = int.from_bytes(remote.memory(GUI_RESOURCE_RAM, 4), 'little')
++        record.update(select=result, language_code=code, gui_resource=gui)
++        if (code, gui) != (selection['code'], selection['gui_resource']):
++            raise RuntimeError(f"Language selection left code={code} "
++                               f"gui_resource={gui}, expected "
++                               f"{selection['code']}/{selection['gui_resource']}")
++    if audit is not None:
++        audit(record)
++    return packet
++
++
+ from raw_input import RawSequence
+ from cmos_config import active_manifest, active_ingress
+ SYSTEM_REPORT = bytes.fromhex('000100000200000000000000000000000000000002000000000000000000000000000000')
+@@ -140,7 +224,8 @@ class Camera:
+                  exmcu_no_lens=False, orientation_fixture=None, keep_awake=False,
+                  tg_periodic_test=False, raw_ingress_test=None, tg_paired_test=False, isp_boundary_test=False,
+                  photo_liveview=False, one_insn_per_tb=False,
+-                 allow_modified_firmware=False, firmware_sha256=None, exposure_probe=False, companion_firmware=None):
++                 allow_modified_firmware=False, firmware_sha256=None, exposure_probe=False, companion_firmware=None,
++                 language=None, region=None):
+         # Fail before launching QEMU if any selected input is malformed.
+         self.raw_source = RawSequence(raw_source) if raw_source else None
+         self.port = port
+@@ -175,6 +260,7 @@ class Camera:
+         if orientation_fixture is not None and orientation_fixture not in range(4):
+             raise ValueError('Orientation must be 0, 1, 2 or 3')
+         self.orientation_fixture = orientation_fixture
++        self.language_selection = resolve_language(language, region)
+         self.keep_awake = keep_awake
+         self.focus_state = {'enabled':False,'mode':'S','status':'idle','center':[360,240],'simulated':True}
+         self.focus_code = 0
+@@ -588,6 +674,9 @@ class Camera:
+         self.live_log = self.frame_spool/f'qemu-{self.boot_count}.log'
+         self.console = self.live_log.open('w')
+         env = dict(os.environ, Z6_MMIO_QUIET='1')
++        env.pop('Z6_REGION', None)
++        if self.language_selection is not None:
++            env['Z6_REGION'] = str(self.language_selection['region'])
+         if self.exposure_probe:
+             env['Z6_TRACE_EXPOSURE'] = '1'
+         env.pop('Z6_IMAGE_CONFIG_RECORD', None)
+@@ -662,6 +751,7 @@ class Camera:
+         packet = self.run_to(0x100531b8)
+         packet = self.call(packet, '加载电源报告', 0x101fbb82, bytes(64), [0x43090010, ('scratch', 0)])
+         packet = self.call(packet, '初始化系统状态', 0x10058b90, SYSTEM_REPORT, [0x03040002, ('scratch', 0)])
++        packet = apply_language(self.remote, packet, self.language_selection, self.audit)
+         packet = self.run_to(0x1026b558)
+         power = bytearray(self.remote.memory(0xc1f90df8, 0x30))
+         struct.pack_into('<I', power, 0, struct.unpack_from('<I', power)[0] | 0x200)
+@@ -1119,7 +1209,12 @@ def main():
+                    help='Experimental ISP interrupt routing after RAW DMA; not complete ISP emulation')
+     p.add_argument('--photo-liveview', action='store_true',
+                    help='Experimental Bayer input and ISP/LCD path, no lens and diagnostic calibration; Z6 live view is under validation')
++    add_language_arguments(p)
+     a = p.parse_args()
++    try:
++        resolve_language(a.language, a.region)
++    except ValueError as exc:
++        p.error(str(exc))
+     if os.environ.get('Z6_TRACE_START_ERRORS'):
+         import probe
+         probe.TRACE_CALL.extend([0x101df6a2, 0x100bc712, 0x10122454, 0x100be8be, 0x100be3b8, 0x100bdbb0, 0x100bc450, 0x100bd7c4, 0x100bc762, 0x100bea12, 0x100be9ea, 0x100be9f2, 0x10105eae, 0x100d65a2, 0x100d65b4, 0x100d62e4, 0x100d59ac, 0x100f4a32, 0x1017c69c, 0x1017bfba])
+@@ -1156,7 +1251,8 @@ def main():
+                     one_insn_per_tb=a.one_insn_per_tb,
+                     allow_modified_firmware=a.allow_modified_firmware,
+                     firmware_sha256=firmware_sha256, exposure_probe=a.exposure_probe,
+-                    companion_firmware=a.companion_firmware)
++                    companion_firmware=a.companion_firmware,
++                    language=a.language, region=a.region)
+     camera.isp_disable_cache = a.isp_disable_cache
+     camera.tg_period_ms = a.tg_period_ms
+     class Handler(http.server.BaseHTTPRequestHandler):

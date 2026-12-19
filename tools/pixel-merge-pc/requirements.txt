@@ -1,0 +1,5 @@
+# Same set run.bat installs on first run (unpinned, as in run.bat).
+rawpy
+numpy
+pillow
+tifffile

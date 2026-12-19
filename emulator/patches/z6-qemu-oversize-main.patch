@@ -1,0 +1,147 @@
+diff --git a/qemu/nikon-z6.c b/qemu/nikon-z6.c
+index 0c5c6e3..e1ae0ce 100644
+--- a/qemu/nikon-z6.c
++++ b/qemu/nikon-z6.c
+@@ -38,6 +38,8 @@ typedef struct NikonSerialSink {
+ typedef struct NikonLabState {
+     const NikonZ6Profile *model;
+     MemoryRegion main_rom;
++    MemoryRegion main_tail;
++    uint32_t main_source_end;
+     MemoryRegion z6_ram[22], z6_ram_alias[22];
+     MemoryRegion unknown;
+     MemoryRegion boot_sram;
+@@ -193,6 +195,18 @@ typedef struct NikonLabState {
+     bool vcard_eg_ram;
+ } NikonLabState;
+ 
++/* Oversize MAIN (z6-extensions): the stock window is 0x02000000 bytes
++ * from main_base; beyond it the model has absent flash (0xFF reads) up
++ * to 0x14000000.  A modified MAIN may append a tail (this project's
++ * font tail ends at 0x12153e16), so the accepted length runs from the
++ * stock MAIN size to that absent-flash end -- the only bound the model
++ * itself supplies, and no claim about real flash capacity.  Only the
++ * file's actual excess is mapped, and only when the file is oversize:
++ * a stock-length image creates no tail region, keeps the absent-flash
++ * 0xFF reads and the original copy-engine source bound, unchanged. */
++#define Z6_MAIN_WINDOW_BYTES 0x02000000u
++#define Z6_MAIN_FLASH_END 0x14000000u
++
+ #define Z6_VCARD_BASE 0x2e000000u
+ #define Z6_VCARD_SIZE 0x1000u
+ 
+@@ -2339,7 +2353,7 @@ static bool nikon_copy_access(NikonLabState *s, hwaddr addr, unsigned size,
+         if (i == 6 && (*value & 3) == 3 && !(s->copy_regs[ch][6] & 1)) {
+             uint32_t *r = s->copy_regs[ch];
+             uint64_t len = (uint64_t)r[0] + 1;
+-            bool source_ok = (r[1] >= 0x10000000 && (uint64_t)r[1] + len <= 0x12020000) ||
++            bool source_ok = (r[1] >= 0x10000000 && (uint64_t)r[1] + len <= s->main_source_end) ||
+                              nikon_copy_ram_range(r[1], len);
+             if (r[3] != 0x30f00 || r[4] != 0x30f00 || r[5] != 0 ||
+                 !source_ok || !nikon_copy_ram_range(r[2], len)) {
+@@ -3486,6 +3500,7 @@ static void nikon_z6_init(MachineState *machine)
+         }
+     }
+     s->model = &nikon_z6_profile;
++    s->main_source_end = s->model->main_base + Z6_MAIN_WINDOW_BYTES;
+     s->z6_profile = true;
+     s->boot_profile = boot_profile;
+     s->platform_profile = platform_profile;
+@@ -3657,10 +3672,10 @@ static void nikon_z6_init(MachineState *machine)
+     memory_region_add_subregion_overlap(sysmem, 0, &s->unknown, -100);
+     if (s->vcard_eg_ram) {
+         memory_region_init_ram(&s->main_rom, NULL, "z6-main-ram",
+-                               0x02000000, &error_fatal);
++                               Z6_MAIN_WINDOW_BYTES, &error_fatal);
+     } else {
+         memory_region_init_rom(&s->main_rom, NULL, "z6-main-rom",
+-                               0x02000000, &error_fatal);
++                               Z6_MAIN_WINDOW_BYTES, &error_fatal);
+     }
+     memory_region_add_subregion(sysmem, s->model->main_base, &s->main_rom);
+     /* Z6 software RAM windows are mapped above; native PTEs remain in use. */
+@@ -3701,11 +3716,43 @@ static void nikon_z6_init(MachineState *machine)
+             error_report("Cannot read main payload: %s", error->message);
+             exit(1);
+         }
+-        if (length != s->model->main_bytes) {
+-            error_report("Expected extracted Z6 C3.80 MAIN (33502842 bytes)");
++        if (length < s->model->main_bytes ||
++            length > Z6_MAIN_FLASH_END - s->model->main_base) {
++            error_report("Expected extracted Z6 C3.80 MAIN (33502842 bytes, "
++                         "or a modified MAIN with an appended tail, at most "
++                         "%u bytes)", Z6_MAIN_FLASH_END - s->model->main_base);
+             exit(1);
+         }
+-        rom_add_blob_fixed("z6-main-payload", data, length, s->model->main_base);
++        if (length > Z6_MAIN_WINDOW_BYTES) {
++            /* Map exactly the excess.  A normal subregion wins over the
++             * -100 unknown overlap, so the tail reads as payload while
++             * everything past it stays absent-flash 0xFF.  RAM versus
++             * ROM follows the main window (Z6_VCARD_EG_RAM diagnostic). */
++            hwaddr tail_base = s->model->main_base + Z6_MAIN_WINDOW_BYTES;
++            if (s->vcard_eg_ram) {
++                memory_region_init_ram(&s->main_tail, NULL, "z6-main-tail-ram",
++                                       length - Z6_MAIN_WINDOW_BYTES,
++                                       &error_fatal);
++            } else {
++                memory_region_init_rom(&s->main_tail, NULL, "z6-main-tail-rom",
++                                       length - Z6_MAIN_WINDOW_BYTES,
++                                       &error_fatal);
++            }
++            memory_region_add_subregion(sysmem, tail_base, &s->main_tail);
++            s->main_source_end = s->model->main_base + length;
++            rom_add_blob_fixed("z6-main-payload", data, Z6_MAIN_WINDOW_BYTES,
++                               s->model->main_base);
++            rom_add_blob_fixed("z6-main-tail-payload",
++                               data + Z6_MAIN_WINDOW_BYTES,
++                               length - Z6_MAIN_WINDOW_BYTES, tail_base);
++            fprintf(stderr, "Z6_MAIN_TAIL bytes=%" G_GSIZE_FORMAT
++                    " base=0x%08" HWADDR_PRIx " end=0x%08x\n",
++                    length - Z6_MAIN_WINDOW_BYTES, tail_base,
++                    s->main_source_end);
++        } else {
++            rom_add_blob_fixed("z6-main-payload", data, length,
++                               s->model->main_base);
++        }
+         /* Initial RAM data is supplied explicitly by the function-test launcher.
+          * The boot-probe profile omits those loader devices. */
+     }
+diff --git a/tools/interactive.py b/tools/interactive.py
+index bc9c012..ee4e9fe 100644
+--- a/tools/interactive.py
++++ b/tools/interactive.py
+@@ -35,9 +35,23 @@ FIRMWARE = None
+ OFFICIAL_FIRMWARE_SHA256 = '1e6348d58750e67372d0a8e363932c57ee9c04d0eb8f62803bcd19812df0d25c'
+ 
+ 
++MAIN_BYTES = 33502842
++# Oversize MAIN (z6-extensions): a modified MAIN may append a tail past
++# the stock window.  The machine maps exactly the excess and accepts up
++# to the model's absent-flash end (0x14000000 from load address
++# 0x10020000); keep this bound in step with Z6_MAIN_FLASH_END in
++# qemu/nikon-z6.c.  Stock selection stays exact-length plus hash.
++MAIN_MAX_BYTES = 0x14000000 - 0x10020000
++
++
+ def checked_firmware(path, allow_modified=False, expected_sha256=None):
+     data = path.read_bytes()
+-    if len(data) != 33502842:
++    if allow_modified:
++        if not MAIN_BYTES <= len(data) <= MAIN_MAX_BYTES:
++            raise ValueError('Requires the extracted Z6 C 3.80 MAIN, optionally '
++                             f'with an appended tail ({MAIN_BYTES}..{MAIN_MAX_BYTES} '
++                             'bytes), not the upgrade package')
++    elif len(data) != MAIN_BYTES:
+         raise ValueError('Requires the extracted Z6 C 3.80 MAIN, not the upgrade package')
+     digest = hashlib.sha256(data).hexdigest()
+     if not allow_modified and digest != OFFICIAL_FIRMWARE_SHA256:
+@@ -1084,7 +1098,7 @@ def main():
+                    help='Slow diagnostic translation mode; normal blocks are the interactive default')
+     p.add_argument('--isp-disable-cache', action='store_true', help='Recompute ISP pixels for diagnostic comparisons')
+     p.add_argument('--tg-period-ms', type=int, choices=range(17,101), default=None, help='Experimental TG edge interval, milliseconds')
+-    p.add_argument('--allow-modified-firmware', action='store_true', help='Permit a same-layout 33502842-byte Z6 C3.80 research MAIN; no compatibility guarantee')
++    p.add_argument('--allow-modified-firmware', action='store_true', help='Permit a same-layout Z6 C3.80 research MAIN, 33502842 bytes or with an appended tail; no compatibility guarantee')
+     p.add_argument('--profile', choices=('menu','shooting'), default='menu')
+     p.add_argument('--capture-control-test', action='store_true',
+                    help='Enable experimental TG/EX MCU control inputs and a version-only RAM fixture; no RAW input')

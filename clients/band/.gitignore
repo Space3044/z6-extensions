@@ -1,0 +1,49 @@
+# clients/band only. Source and documentation are tracked; every
+# local input, generated header and built package is not.
+#
+# A real built package contains the builder's authentication
+# material in plaintext-equivalent form, and the merged-watchface package
+# additionally contains a third-party original and the standalone
+# one a stock Xiaomi watchface. None of that may be committed,
+# whichever name it is given -- hence the binary globs here, scoped
+# to this directory so they cannot swallow source elsewhere.
+
+# Local inputs the builder supplies (authentication material,
+# client value, stock watchface, third-party original, font)
+/local/
+mac_ctx.bin
+table8.bin
+y.bin
+newface.bin
+resource.bin
+*.ttf
+*.otf
+*.ttc
+
+# Build output and generated headers (z6_y.h carries the local
+# client value; z6_code.h carries the material checksum)
+/build/
+z6_y.h
+z6_code.h
+z6_code_sim.h
+z6_code_simnz.h
+z6.lua
+
+# Packages, resources, images and other binaries, anywhere here
+*.bin
+*.face
+*.img
+*.zip
+*.elf
+*.o
+*.x
+*.png
+*.ppm
+
+# Device/simulator state, logs and captures: local test data,
+# which can carry serial numbers and coordinates
+/sim/
+*.log
+*.out
+__pycache__/
+*.py[cod]

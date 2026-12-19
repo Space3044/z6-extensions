@@ -1,0 +1,2 @@
+# This project's virtual-card scripts only (scripts/vcard_stub.py).
+keystone-engine

@@ -1,0 +1,2672 @@
+diff --git a/emu/mknand.py b/emu/mknand.py
+index 01026bb..ba4cb18 100644
+--- a/emu/mknand.py
++++ b/emu/mknand.py
+@@ -50,13 +50,18 @@
+ BLOCKS = 4096
+ 
+ # board: (kind, first page, pages)
++# board: (kind, first page, pages, total blocks, oob bytes)
+ PARTITIONS = {
+-    "p67": ("resource", 0, 0x19000),
+-    "q66": ("resource", 0, 65536),
+-    "n66": ("system", 0, 65536),
+-    "o66": ("system", 0, 65536),
+-    "p65": ("resource", 0, 112640),
+-    "q65": ("resource", 0, 120320),
++    "p67": ("resource", 0, 0x19000, 4096, 64),
++    "q66": ("resource", 0, 65536, 4096, 64),
++    "n66": ("system", 0, 65536, 4096, 64),
++    "o66": ("system", 0, 65536, 4096, 64),
++    "n67": ("system", 0, 57600, 4096, 64),
++    "p65": ("resource", 0, 112640, 4096, 64),
++    "q65": ("resource", 0, 120320, 4096, 64),
++    # m67 (Band 8 Pro): 256MB DS35 NAND, 2048+128B pages,
++    # nand_system first 0 nblocks 65536 pages, nand_data after
++    "m67": ("system", 0, 65536, 2048, 128),
+ }
+ 
+ YAFFS_TAGS = 16
+@@ -65,6 +70,7 @@
+ YAFFS_FIRST_OBJ = 257
+ YAFFS_ROOT = 1
+ YAFFS_TYPE_FILE = 1
++YAFFS_TYPE_DIR = 3
+ YAFFS_EXTRA_HEADER = 0x80000000
+ YAFFS_TYPE_SHIFT = 28
+ YAFFS_FILE_MODE = 0o644
+@@ -93,14 +99,14 @@ def system_files(fwdir):
+     return files
+ 
+ 
+-def yaffs_header(parent, name, size):
++def yaffs_header(parent, name, size, otype=YAFFS_TYPE_FILE, mode=YAFFS_FILE_MODE):
+     h = bytearray(b"\xff" * YAFFS_DATA)
+     raw = name.encode()
+     if len(raw) > 255:
+         sys.exit("file name too long: %s" % name)
+-    struct.pack_into("<II", h, 0, YAFFS_TYPE_FILE, parent)
++    struct.pack_into("<II", h, 0, otype, parent)
+     h[10:266] = raw.ljust(256, b"\0")
+-    struct.pack_into("<6I", h, 268, YAFFS_FILE_MODE, 0, 0,
++    struct.pack_into("<6I", h, 268, mode, 0, 0,
+                      YAFFS_TIME, YAFFS_TIME, YAFFS_TIME)
+     struct.pack_into("<II", h, 292, size & 0xFFFFFFFF, 0xFFFFFFFF)
+     struct.pack_into("<7I", h, 460, 0, YAFFS_TIME, 0, YAFFS_TIME, 0,
+@@ -137,6 +143,51 @@ def yaffs_pages(files):
+                struct.pack("<IIII", seq, oid, cid, nbytes))
+ 
+ 
++def yaffs_tree_chunks(root):
++    """directory tree as YAFFS2 objects: dirs (type 3) then files"""
++    entries = []  # (relpath, is_dir, fullpath)
++    for dirpath, dirnames, filenames in os.walk(root):
++        dirnames.sort()
++        for dn in dirnames:
++            entries.append((os.path.relpath(os.path.join(dirpath, dn), root),
++                            True, None))
++        for fn in sorted(filenames):
++            entries.append((os.path.relpath(os.path.join(dirpath, fn), root),
++                            False, os.path.join(dirpath, fn)))
++    entries.sort(key=lambda e: (e[0].count(os.sep), e[0]))
++    oid_of = {"": YAFFS_ROOT}
++    for i, (rel, is_dir, full) in enumerate(entries):
++        oid = YAFFS_FIRST_OBJ + i
++        oid_of[rel] = oid
++        parent = oid_of[os.path.dirname(rel)]
++        name = os.path.basename(rel)
++        if is_dir:
++            yield (oid | YAFFS_TYPE_DIR << YAFFS_TYPE_SHIFT,
++                   YAFFS_EXTRA_HEADER | parent, 0xFFFFFFFF,
++                   yaffs_header(parent, name, 0xFFFFFFFF,
++                                YAFFS_TYPE_DIR, 0o755))
++        else:
++            size = os.path.getsize(full)
++            yield (oid | YAFFS_TYPE_FILE << YAFFS_TYPE_SHIFT,
++                   YAFFS_EXTRA_HEADER | parent, size & 0xFFFFFFFF,
++                   yaffs_header(parent, name, size))
++            with open(full, "rb") as f:
++                cid = 1
++                while True:
++                    data = f.read(YAFFS_DATA)
++                    if not data:
++                        break
++                    yield oid, cid, len(data), data
++                    cid += 1
++
++
++def yaffs_tree_pages(root):
++    for n, (oid, cid, nbytes, data) in enumerate(yaffs_tree_chunks(root)):
++        seq = YAFFS_FIRST_SEQ + n // PPB
++        yield (data.ljust(YAFFS_DATA, b"\xff") +
++               struct.pack("<IIII", seq, oid, cid, nbytes))
++
++
+ def main():
+     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+     ap.add_argument("--profile", choices=sorted(PARTITIONS),
+@@ -145,12 +196,14 @@ def main():
+                     "(p67, q66)")
+     ap.add_argument("--system", metavar="DIR", help="firmware package "
+                     "directory whose resource files go to /system (n66, o66)")
++    ap.add_argument("--system-tree", metavar="DIR", help="directory tree "
++                    "written to /system as YAFFS2 dirs+files (n67, m67)")
+     ap.add_argument("--out", default="emu/nand.img")
+     ap.add_argument("--first-page", type=lambda x: int(x, 0),
+                     help="first page of the partition")
+     args = ap.parse_args()
+ 
+-    kind, first_page, pages = PARTITIONS[args.profile]
++    kind, first_page, pages, blocks, oob_size = PARTITIONS[args.profile]
+     if args.first_page is not None:
+         first_page = args.first_page
+     if kind == "resource" and args.system:
+@@ -169,6 +222,13 @@ def main():
+         content = (res[p * PAGE:(p + 1) * PAGE].ljust(PAGE, b"\xff")
+                    for p in range((len(res) + PAGE - 1) // PAGE))
+         what = "resource %d bytes" % len(res)
++    elif args.system_tree:
++        need = sum(1 for _ in yaffs_tree_chunks(args.system_tree))
++        if need > pages:
++            sys.exit("/system needs %d chunks, the partition has %d" %
++                     (need, pages))
++        content = yaffs_tree_pages(args.system_tree)
++        what = "/system yaffs2 tree %d chunks" % need
+     elif args.system:
+         files = system_files(args.system)
+         need = sum(1 + (os.path.getsize(p) + YAFFS_DATA - 1) // YAFFS_DATA
+@@ -180,7 +240,7 @@ def main():
+         what = "/system yaffs2 %d files, %d chunks (%s)" % (
+             len(files), need, ", ".join(n for n, _ in files))
+ 
+-    oob = b"\xff" * OOB
++    oob = b"\xff" * oob_size
+     erased_page = b"\xff" * PAGE + oob
+     tmp = args.out + ".tmp"
+     with open(tmp, "wb") as out:
+@@ -191,13 +251,13 @@ def main():
+             out.write(data)
+             out.write(oob)
+             page += 1
+-        while page < BLOCKS * PPB:
+-            n = min(BLOCKS * PPB - page, 4096)
++        while page < blocks * PPB:
++            n = min(blocks * PPB - page, 4096)
+             out.write(erased_page * n)
+             page += n
+     os.replace(tmp, args.out)
+     print("%s: %d MiB NAND, %s at page %d" %
+-          (args.out, BLOCKS * PPB * PAGE >> 20, what, first_page))
++          (args.out, blocks * PPB * PAGE >> 20, what, first_page))
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/emu/nsh.py b/emu/nsh.py
+index 097093d..841b4e1 100755
+--- a/emu/nsh.py
++++ b/emu/nsh.py
+@@ -18,6 +18,17 @@
+     name followed by a BL
+   - "sh": the NuttX builtin table ({name, priority, stack size, main})
+ 
++Two firmware generations are handled.  Older images (m67, header version
++0x00040000) put the entry stub's mapped pointer at 0x60, not 0x64, so the
++stub is located by shape like bes_image.c does.  Their task_spawn also
++takes (name, priority, file_actions, stack size, main, argv, envp) with
++main on the stack, instead of the newer (name, main, file_actions, attr,
++argv, envp); inject tells them apart at the bringup call, where r1 is a
++small priority in the old ABI and a code pointer in the new one.  m67
++does not need inject at all: its ROMFS rcS has no trailing "exit", so the
++init NSH itself stays interactive on the console -- injecting would only
++add a second shell competing for the same UART.
++
+ `console` connects a raw terminal to the UART's TCP port (Ctrl-] quits).
+ 
+ emu/run.sh does both with NSH=<port>.
+@@ -40,8 +51,25 @@ class Image:
+ 
+     def __init__(self, path):
+         self.d = open(path, "rb").read()
+-        mapped = self.u32_off(0x64)
+-        self.xip = (mapped & ~1) - 0x14
++        # Entry stub (ldr r0, [pc, #imm]; bx r0) in the first 4 KB, as in
++        # bes_image.c: its literal is the mapped entry pointer, pointing
++        # just past the stub, and the XIP base is 4 KB aligned.  The
++        # literal's offset varies (0x60 on m67, 0x64 on newer images,
++        # further on signed ones), so do not hard-code it.
++        self.xip = None
++        for stub in range(0x10, 0x1000, 2):
++            p = self.d[stub:stub + 4]
++            if p[1] != 0x48 or p[2] != 0x00 or p[3] != 0x47:
++                continue
++            lit = ((stub + 4) & ~3) + p[0] * 4
++            if lit + 4 > len(self.d):
++                continue
++            mapped = self.u32_off(lit)
++            if mapped & 1 and not ((mapped & ~1) - (stub + 4)) & 0xFFF:
++                self.xip = (mapped & ~1) - (stub + 4)
++                break
++        if self.xip is None:
++            sys.exit("nsh: no entry stub in %s" % path)
+         cfg = {}
+         for key in (b"FLASH_BASE", b"FLASH_NC_BASE", b"OTA_CODE_OFFSET"):
+             i = self.d.find(key + b"=")
+@@ -238,6 +266,9 @@ def setreg(self, n, v):
+     def mem32(self, addr):
+         return struct.unpack("<I", bytes.fromhex(self.send("m%x,4" % addr)))[0]
+ 
++    def setmem32(self, addr, v):
++        self.send("M%x,4:%s" % (addr, struct.pack("<I", v).hex()))
++
+     def run_to(self, addr, sp=None):
+         self.send("Z0,%x,2" % addr)
+         while True:
+@@ -247,27 +278,61 @@ def run_to(self, addr, sp=None):
+         self.send("z0,%x,2" % addr)
+ 
+ 
++def resume(port):
++    """Best effort: unpause a -S machine whose inject gave up before
++    attaching, so it does not sit paused for the whole run."""
++    try:
++        s = socket.create_connection(("127.0.0.1", port), timeout=2)
++        s.sendall(b"$c#63")
++        s.close()
++    except OSError:
++        pass
++
++
+ def inject(port, fw):
+-    img = Image(fw)
+-    sh_main, sh_name = builtin(img, "sh")
+-    call, spawn = bringup_spawn(img)
++    try:
++        img = Image(fw)
++        sh_main, sh_name = builtin(img, "sh")
++        call, spawn = bringup_spawn(img)
++    except SystemExit:
++        resume(port)
++        raise
+     ret = call + 4
+     g = Rsp(port)
+     g.send("?")
+     g.run_to(call)
+-    attr = g.reg(3)                     # posix_spawnattr of the init task
++    # Old task_spawn(name, priority, file_actions, stack size, main,
++    # argv, envp) has the priority in r1 and main at [sp]; the newer
++    # task_spawn(name, main, file_actions, attr, argv, envp) has a code
++    # pointer in r1 and the posix_spawnattr in r3.
++    prio = g.reg(1)
++    old_abi = prio <= 0xFF
++    attr = g.reg(3)                     # stack size (old) / attr (new)
++    sp = g.reg(13)
++    stack_main = g.mem32(sp) if old_abi else None
+     g.run_to(ret)
+     saved = {n: g.reg(n) for n in list(range(16)) + [25]}
+-    # task_spawn("sh", sh_main, NULL, attr, argv, envp): argv / envp are
+-    # still on the stack where nx_bringup put them for the first call
++    # argv / envp are still on the stack where nx_bringup put them for
++    # the first call (at [sp + 4] / [sp + 8] in the old ABI, [sp] /
++    # [sp + 4] in the new one)
+     g.setreg(0, sh_name)
+-    g.setreg(1, sh_main)
+-    g.setreg(2, 0)
+-    g.setreg(3, attr)
++    if old_abi:
++        # Mirror the init task's priority and stack size; only the name
++        # and the main pointer on the stack change.
++        g.setreg(1, prio)
++        g.setreg(2, 0)
++        g.setreg(3, attr)
++        g.setmem32(sp, sh_main)
++    else:
++        g.setreg(1, sh_main)
++        g.setreg(2, 0)
++        g.setreg(3, attr)
+     g.setreg(14, ret | 1)
+     g.setreg(15, spawn & ~1)
+     g.run_to(ret, sp=saved[13])
+     pid = g.reg(0)
++    if old_abi:
++        g.setmem32(sp, stack_main)
+     for n, v in saved.items():
+         g.setreg(n, v)
+     g.send("D")
+diff --git a/emu/run.sh b/emu/run.sh
+index fa2c037..ac2cdfc 100755
+--- a/emu/run.sh
++++ b/emu/run.sh
+@@ -33,7 +33,7 @@ case "$PROFILE-$FW" in
+     *q63*|*r62*|*best1700*)
+         CONSOLE_UART=uart0
+         ;;
+-    *n67*|*p65*|*q65*)
++    *n67*|*m67*|*p65*|*q65*)
+         CONSOLE_UART=uart1
+         ;;
+ esac
+diff --git a/hw/arm/bes_board.c b/hw/arm/bes_board.c
+index 007513f..4c9e3d3 100644
+--- a/hw/arm/bes_board.c
++++ b/hw/arm/bes_board.c
+@@ -161,6 +161,22 @@ static const uint32_t bes_ocv_q66[101] = {
+     4402000, 4412000, 4422000, 4432000, 4442000,
+ };
+ 
++/* m67: room-temperature table T1 (-10..50 C) of the three OCV tables
++ * at firmware file 0x55b30 (stored descending, reversed here) */
++static const uint32_t bes_ocv_m67[101] = {
++    3499900, 3519278, 3541023, 3560000, 3600000, 3630000, 3662500, 3677700, 3682700, 3685800,
++    3687600, 3689200, 3690100, 3692000, 3696900, 3705300, 3711500, 3717100, 3722000, 3728200,
++    3733800, 3738200, 3742200, 3745600, 3749300, 3753400, 3758000, 3762700, 3767600, 3772300,
++    3776600, 3781600, 3785900, 3790300, 3794000, 3797700, 3801100, 3805100, 3808900, 3812900,
++    3816900, 3820900, 3825300, 3829900, 3834600, 3839500, 3844500, 3849200, 3854700, 3860300,
++    3865900, 3871800, 3877700, 3884200, 3891000, 3897800, 3905300, 3913000, 3921700, 3931600,
++    3943100, 3956700, 3969800, 3980900, 3992100, 4002000, 4011900, 4021500, 4031800, 4042000,
++    4051900, 4061800, 4072400, 4082900, 4093800, 4104300, 4115200, 4126300, 4137200, 4148300,
++    4159500, 4171000, 4182400, 4193900, 4205400, 4216800, 4228600, 4240100, 4251600, 4263000,
++    4269200, 4274200, 4285700, 4296800, 4308000, 4318500, 4323800, 4328800, 4339000, 4348600,
++    4357900,
++};
++
+ static const BesBoard bes_boards[] = {
+     {
+         .name = "p67",
+@@ -371,6 +387,55 @@ static const BesBoard bes_boards[] = {
+             .pmu_ac_on = true,
+         },
+     },
++    {
++        .name = "m67",
++        .desc = "Xiaomi Smart Band 8 Pro",
++        .chip = "best1502x",
++        .product = "m67",
++        /* 336x480 rm690c0 (also icna3311/sh8601z1 multi-source);
++         * CASET 0..335 RASET 0..479, TE GPIO65 (RAMX getter returns
++         * 0x41). Panel ID: firmware accepts 0x200217/0x300317/
++         * 0x200117 for rm690c0; which module each is, unconfirmed. */
++        .panel_width = 336,
++        .panel_height = 480,
++        .lcd_te_gpio = 65,
++        .dsi_panel_id = 0x200217,
++        /* Zinitix main touch (icnt8918/tma525c fallbacks unmodelled):
++         * I2C2 0x20, INT GPIO27, RESET GPIO5, chip id reg 0xCC00
++         * must read 0xE622 (firmware file 0x1f00e4) */
++        .touch = { .type = TYPE_ZINITIX_TS, .bus = 2, .addr = 0x20, .irq_gpio = 27, .reset_gpio = 5, .chip_id = 0xE622 },
++        /* light is LTR308 I2C2 0x53 (id reg 0x06 = 0xB1): no model
++         * yet, not fitted rather than faking a W1150 */
++        /* 256MB SPI NAND: DS35 (factory test model:ds35x2), ID
++         * e5-a2-e5 in the firmware ID table, 2048+128B pages;
++         * partitions nand_system first 0 nblocks 65536, nand_data
++         * after (pages), /system YAFFS2 ro */
++        .nand_id = 0xE5A2E5,
++        .nand_page_size = 2048,
++        .nand_oob_size = 128,
++        .nand_pages_per_block = 64,
++        .nand_blocks = 2048,
++        /* SY6103X charger I2C1 0x07 (HP4560 I2C1 0x48 fallback) */
++        .charger = { TYPE_SY6103X, 1, 0x07, -1 },
++        /* SN100 NFC I2C3 0x28, INT GPIO49; VEN GPIO67 inferred
++         * from the 0->1 enable sequence; ROM/FW version unconfirmed,
++         * model defaults. SN100 vs modelled SN110 NCI untested. */
++        .nfc = { TYPE_NCI_NFCC, 3, 0x28, 49 },
++        .nfc_ven_gpio = 67,
++        /* GPADC: ch3 VBAT x4.9, ch2 skin NTC, ch5 shell NTC,
++         * ch4 board id strap (<=600mV = 0); no GPADC VBUS, charge
++         * state from the charger IC. Soft gauge: UP_TO lookup,
++         * 95mV load offset while discharging, no UI scaling.
++         * NTC mV for 25C from the firmware table (166 entries,
++         * -40..125C): interpolated value pending exact read. */
++        .gpadc_mv = { [2] = 600, [4] = 816, [5] = 600 },
++        .battery = {
++            .ocv_uv = bes_ocv_m67, .lookup = BES_OCV_UP_TO,
++            .vbat_ch = 3, .vbat_ratio = 4900, .load_uv = 95000,
++            .pmu_ac_on = true,
++        },
++        /* no physical buttons (no board_button table in firmware) */
++    },
+     {
+         .name = "p65",
+         .desc = "REDMI Watch 6",
+@@ -576,6 +641,8 @@ static const struct {
+       ARM_CPU_TYPE_NAME("cortex-m55") },
+     { "best1502p", "BEST1502P (Cortex-M33)",
+       ARM_CPU_TYPE_NAME("cortex-m33") },
++    { "best1502x", "BEST1502X / BES2700iBP (Cortex-M33)",
++      ARM_CPU_TYPE_NAME("cortex-m33") },
+ };
+ 
+ static GSList *bes_socs;
+@@ -646,12 +713,15 @@ static const BesBoard *bes_board_resolve(const char *profile,
+     for (i = 0; i < ARRAY_SIZE(bes_boards); i++) {
+         g_autofree char *tag = g_strconcat("miwear.watch.",
+                                            bes_boards[i].product, NULL);
++        /* older firmware (Band 8 Pro) names itself lchz.watch.<code> */
++        g_autofree char *tag2 = g_strconcat("lchz.watch.",
++                                            bes_boards[i].product, NULL);
+         unsigned n;
+ 
+         if (!g_str_equal(bes_boards[i].chip, chip)) {
+             continue;
+         }
+-        n = bes_image_count(img, tag);
++        n = bes_image_count(img, tag) + bes_image_count(img, tag2);
+         if (n > best) {
+             found = &bes_boards[i];
+             best = n;
+@@ -1010,9 +1080,44 @@ char *bes_machine_tee_image(MachineState *ms)
+                                      "vela_tee.bin");
+ }
+ 
++static bool bes_get_sensor_exec(Object *obj, Error **errp)
++{
++    return BES_MACHINE(obj)->sensor_exec;
++}
++
++static void bes_set_sensor_exec(Object *obj, bool value, Error **errp)
++{
++    BES_MACHINE(obj)->sensor_exec = value;
++}
++
++static void bes_get_sensor_release_delay(Object *obj, Visitor *v,
++                                         const char *name, void *opaque,
++                                         Error **errp)
++{
++    uint64_t value = BES_MACHINE(obj)->sensor_release_delay_ms;
++
++    visit_type_uint64(v, name, &value, errp);
++}
++
++static void bes_set_sensor_release_delay(Object *obj, Visitor *v,
++                                         const char *name, void *opaque,
++                                         Error **errp)
++{
++    uint64_t value;
++
++    if (visit_type_uint64(v, name, &value, errp)) {
++        BES_MACHINE(obj)->sensor_release_delay_ms = value;
++    }
++}
++
+ static void bes_machine_instance_init(Object *obj)
+ {
+     BES_MACHINE(obj)->battery_level = 80;
++    /* Sensor-core execution is new (best1502x/m67); it only takes
++     * effect on that chip, and -M sensor-exec=off restores the
++     * previous AP-only behaviour for A/B regression. */
++    BES_MACHINE(obj)->sensor_exec = true;
++    BES_MACHINE(obj)->sensor_release_delay_ms = 10000;
+ }
+ 
+ static void bes_machine_finalize(Object *obj)
+@@ -1097,6 +1202,23 @@ static void bes_machine_class_init(ObjectClass *oc, const void *data)
+                                           "settable while running");
+     object_class_property_add_str(oc, "sensor-nor", bes_get_sensor_nor,
+                                   bes_set_sensor_nor);
++    object_class_property_add_bool(oc, "sensor-exec",
++                                   bes_get_sensor_exec,
++                                   bes_set_sensor_exec);
++    object_class_property_set_description(oc, "sensor-exec",
++                                          "execute the sensor hub core "
++                                          "(best1502x only; default on, "
++                                          "off = AP only, sensor flash "
++                                          "still loaded)");
++    object_class_property_add(oc, "sensor-release-delay-ms", "uint64",
++                              bes_get_sensor_release_delay,
++                              bes_set_sensor_release_delay, NULL, NULL);
++    object_class_property_set_description(oc, "sensor-release-delay-ms",
++                                          "virtual delay after the AP's "
++                                          "first MCU2SENS notify before "
++                                          "releasing the sensor core "
++                                          "(best1502x inferred stub, "
++                                          "default 10000)");
+     object_class_property_set_description(oc, "sensor-nor",
+                                           "backing image file of the sensor "
+                                           "hub's own NOR flash (loaded at "
+diff --git a/hw/arm/best1503.c b/hw/arm/best1503.c
+index fbd1609..48efa2c 100644
+--- a/hw/arm/best1503.c
++++ b/hw/arm/best1503.c
+@@ -16,12 +16,14 @@
+ #include "qemu/error-report.h"
+ #include "qemu/log.h"
+ #include "qemu/module.h"
++#include "qemu/timer.h"
+ #include "qemu/units.h"
+ #include "hw/core/boards.h"
+ #include "hw/core/cpu.h"
+ #include "hw/core/qdev-properties.h"
+ #include "hw/core/qdev-clock.h"
+ #include "hw/arm/armv7m.h"
++#include "target/arm/cpu.h"
+ #include "hw/arm/boot.h"
+ #include "hw/arm/bes_board.h"
+ #include "hw/i2c/i2c.h"
+@@ -54,6 +56,15 @@
+  *   UART0/1/2 = 17/18/26 (:81/:82/:91)
+  *   MCU_TIMER00/01 = 12/13 (:76/:77)，MCU_TIMER10/11 = 27/28 (:92/:93)
+  */
++/* best1502 family (best1502p REDMI Watch 6, best1502x Band 8 Pro):
++ * same peripheral map as best1503 plus RAM7..9, DSI host and the
++ * sensor subsystem; the board's chip string tells them apart */
++static bool bes_is_best1502(const BesBoard *board)
++{
++    return g_str_equal(board->chip, "best1502p") ||
++           g_str_equal(board->chip, "best1502x");
++}
++
+ #define BEST1503_MCU_TIMER0_BASE 0x40002000
+ #define BEST1503_MCU_TIMER1_BASE 0x40003000
+ #define BEST1503_UART0_BASE      0x4000B000
+@@ -80,8 +91,17 @@
+ #define BEST1503_CODEC_RX_DMA_REQ 0
+ #define BEST1503_FLASH1_DMA_REQ   6
+ /* best1502p：DMA1 外设表（p65 0x3C2E1EF8）0b 1c 0d ...，外设 28 在下标 1，
+- * 数据口表同下标为 0x40500008 */
++ * 数据口表同下标为 0x40500008。best1502x (m67) 不同: NAND 页读 DMA1 ch0
++ * Conf=0x100d, SrcPeriph=6 FlowCntrl=2 (运行时实测), 与 best1503 同为 6。 */
+ #define BEST1502P_FLASH1_DMA_REQ  1
++#define BEST1502X_FLASH1_DMA_REQ  6
++/* best1502x BT RF TX pulling 校准 (m67 v1.6.113): bt_drv_reg_op
++ * (0c63994c/0c639a04) 用 DMA0 通道从外设 ID 0x47 读采样 FIFO
++ * (固件表 0x3c1545c4 下标 12, 地址表 0x3c154584[12]=0x40150034,
++ * Conf SrcPeriph=12 FlowCntrl=2)。该外设 (BT RF, 推断) 无模型,
++ * 请求线 12 无人驱动则通道停滞、完成回调 (0c632564) 永不触发。
++ * 推断: 真机 FIFO 有数据时拉请求; 此处常拉作恒就绪 stub, 数据读 0。 */
++#define BEST1502X_RF_DMA_REQ      12
+ /* BT 子系统（BT 核本体不模拟，bes.btss 扮演邮箱对端 + 空闲 HCI 控制器）：
+  *   BT_CMU 0xD0330000（SDK；固件 RX 完成写 +0x54，sub_C2315BC）
+  *   邮箱指针表 0xC0004000（固件 hal_intersys 表 0x2CCDACC0/0x2CCDACC8）
+@@ -121,6 +141,39 @@
+ #define BEST1502P_SENS_FLASHX_NC_BASE  0x02000000
+ #define BEST1502P_SENS_FLASH_SIZE      0x400000
+ 
++/*
++ * best1502x sensor subsystem execution (m67; -M sensor-exec=off
++ * restores AP-only).  The sensor image is a full NuttX system
++ * (vela_sensor.bin: entry stub at +0x10 jumping to 0x060ec518,
++ * MSPLIM/FPU startup, vector table built in RAM at 0x201f8400
++ * with 73 entries = 16 core + 57 external IRQs, rcS starts
++ * miwear_bluetooth).  Address facts from the sensor firmware:
++ *   SENS_CMU 0x50000000 (set/clr layout mirrors MCU_CMU; IPC
++ *     notify pair at +0x98/+0x9C, BT ISIRQ at +0xA0/+0xA4)
++ *   watchdog 0x50001000 (SP805-style unlock 0x1acce551 at +0xC00)
++ *   timers   0x50002000 / 0x50003000 (SP804; early init writes
++ *     control 0x82 to both, value read at +4)
++ *   SPI      0x50009000 / 0x50007000 / 0x50008000 (hal_spi table)
++ *   UART     0x5000A000 / 0x5000B000 (hal_uart table, irq 22/24)
++ *   BT exch  0xD0220000 (sensor-side BT exchange/controller RAM;
++ *     AP side is 0xD0210000), data-done bits 18/19
++ *   cache ctl 0x07FFE000, secondary heap pool 0x20200200..0x20227E00
++ *     (past the 2MB shared SRAM; overlaid only in the sensor view)
++ * IRQ numbers: BT intersys rx0/rx1/tx0/tx1 = 24/25/22/23 from the
++ * hal_intersys table bytes (same layout as the AP's 34/35/32/33).
++ * Timer/IPC IRQ numbers are inferred placeholders pending runtime
++ * vector-table evidence (see PROGRESS-m67.md).
++ */
++#define BEST1502X_SENS_PERIPH_BASE 0x50000000
++#define BEST1502X_SENS_PERIPH_SIZE 0x200000
++#define BEST1502X_SENS_CMU_BASE    0x50000000
++#define BEST1502X_SENS_WDT_BASE    0x50001000
++#define BEST1502X_SENS_TIMER0_BASE 0x50002000
++#define BEST1502X_SENS_TIMER1_BASE 0x50003000
++#define BEST1502X_SENS_NUM_IRQ     57
++#define BEST1502X_SENS_ENTRY       0x06000010
++#define BEST1502X_BT_EXCH2_BASE    0xD0220000
++
+ /* best1502p 电源键：hal_gpio 把引脚 82 (p65) 或 83 (q65) 当作 PMU 电源键，
+  * 电平读 AON IOMUX +0x40 bit 31（sub_36A2F8，1 = 按下），按下/松开经
+  * PMU 中断上报（bes_pmu.c）。PMU_IRQn = 42（best1502p.h / best1503.h） */
+@@ -296,7 +349,8 @@ static void best1503_bootvec_reset(void *opaque)
+ }
+ 
+ static void best1502p_sens_flash_init(MachineState *machine,
+-                                      MemoryRegion *sysmem)
++                                      MemoryRegion *sysmem,
++                                      const BesBoard *board)
+ {
+     static const hwaddr bases[] = {
+         BEST1502P_SENS_FLASH_BASE, BEST1502P_SENS_FLASH_NC_BASE,
+@@ -327,6 +381,16 @@ static void best1502p_sens_flash_init(MachineState *machine,
+     qdev_prop_set_uint32(fc, "jedec-id", 0xC86016);
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(fc), &error_fatal);
+     memcpy(bes_flash_data(BES_FLASH(fc)), image, len);
++    if (g_str_equal(board->chip, "best1502x") && len >= 4 &&
++        ldl_le_p(bes_flash_data(BES_FLASH(fc))) == 0xFFFFFFFFu) {
++        /* 推断: m67 OTA 包内 vela_sensor.bin 首字是 0xFFFFFFFF, 但 AP
++         * sensor_hub_open (0c630934) 以 boot_addr=0x22000000 调
++         * subsys_check_boot_struct (0c629850), 只接受 boot struct
++         * magic 0xBE57EC1C, 入口取 boot_addr+0x10|1; 镜像 +0x10 正是
++         * 入口 stub, 布局与 boot struct 相同 (bes_image 亦接受两 magic)。
++         * 真机上该字应由 OTA/启动流程写入; 此处装载时补上。 */
++        stl_le_p(bes_flash_data(BES_FLASH(fc)), 0xBE57EC1Cu);
++    }
+     sysbus_mmio_map(SYS_BUS_DEVICE(fc), 0, BEST1502P_SENS_FLASH_CTRL_BASE);
+     for (i = 0; i < ARRAY_SIZE(bases); i++) {
+         memory_region_init_alias(&alias[i], NULL, "best1502p.sens_flash",
+@@ -336,6 +400,409 @@ static void best1502p_sens_flash_init(MachineState *machine,
+     }
+ }
+ 
++/* ---- best1502x sensor core ---- */
++
++static ARMv7MState *g_sens;
++static bool g_sens_released;
++static bool g_sens_release_pending;
++static QEMUTimer *g_sens_release_timer;
++static uint32_t g_sens_shmem[2];
++
++static void best1502x_sens_cpu_reset(void *opaque)
++{
++    /* AP-release gate: the sensor CPU stays powered off until the
++     * AP opens MCU2SENS and publishes its IPC struct pointer in
++     * shared memory word0 (0x201F8000; sensor publishes word1).
++     * Reset-direct start raced: sensor opened IPC before the AP
++     * struct existed, its channel queue pointers stayed 0, and
++     * the AP notify then stormed IRQ34 with no queue to drain
++     * (sens7-sens10 evidence).  The real release registers in
++     * sensor_hub_open are not modelled; the shmem publish is the
++     * observable AP-side milestone that orders the two opens. */
++    CPUARMState *env = &g_sens->cpu->env;
++
++    g_sens_released = false;
++    g_sens_release_pending = false;
++    if (g_sens_release_timer) {
++        timer_del(g_sens_release_timer);
++    }
++    g_sens_shmem[0] = g_sens_shmem[1] = 0;
++    CPU(g_sens->cpu)->start_powered_off = true;
++    cpu_reset(CPU(g_sens->cpu));
++    env->regs[15] = BEST1502X_SENS_ENTRY;
++    env->thumb = true;
++}
++
++static void best1502x_sens_release_irq(void *opaque, int n, int level);
++
++static uint64_t best1502x_sens_shmem_read(void *opaque, hwaddr offset,
++                                          unsigned size)
++{
++    return g_sens_shmem[(offset >> 2) & 1];
++}
++
++static void best1502x_sens_shmem_write(void *opaque, hwaddr offset,
++                                       uint64_t value, unsigned size)
++{
++    g_sens_shmem[(offset >> 2) & 1] = value;
++    /* Phase8 evidence: releasing on the publish let sensor
++     * miwear_bluetooth bind rpmsg "btserver" before the AP IPC
++     * stack was ready; bind failed in ~half the runs and, when
++     * the process stayed alive, never retried, so no LE
++     * advertising.  Release only on the AP's first MCU2SENS
++     * notify (ind mirror below), which orders sensor boot after
++     * the AP has opened its channel. */
++}
++
++/* Release on the AP's first MCU2SENS notify (ind ch0 rising),
++ * delayed: phase8 breakpoint evidence showed sensor
++ * miwear_bluetooth binding rpmsg "btserver" at App+2..3 with
++ * result -12 in about half the runs when released immediately
++ * on the publish/notify, before the AP rptun/name-service side
++ * was ready; the process then stayed alive with no server and
++ * never retried, so no LE advertising (mask 0, server ptr 0).
++ * On real hardware the AP holds the sensor in reset until its
++ * IPC stack is up; that release register is not modelled, so
++ * emulate the ordering with a fixed virtual delay after the
++ * first notify.  Inferred stub, best1502x only. */
++static uint32_t g_sens_release_delay_ms = 10000;
++
++static void best1502x_sens_release_now(void *opaque)
++{
++    CPUARMState *env;
++
++    g_sens_release_pending = false;
++    if (g_sens_released || !g_sens) {
++        return;
++    }
++    env = &g_sens->cpu->env;
++    g_sens_released = true;
++    CPU(g_sens->cpu)->start_powered_off = false;
++    cpu_reset(CPU(g_sens->cpu));
++    env->regs[15] = BEST1502X_SENS_ENTRY;
++    env->thumb = true;
++    cpu_resume(CPU(g_sens->cpu));
++    qemu_log_mask(LOG_GUEST_ERROR,
++                  "best1502x: sensor released by AP MCU2SENS notify\n");
++}
++
++static void best1502x_sens_release_irq(void *opaque, int n, int level)
++{
++    if (!level || g_sens_released || g_sens_release_pending || !g_sens) {
++        return;
++    }
++    g_sens_release_pending = true;
++    if (!g_sens_release_timer) {
++        g_sens_release_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL,
++                                            best1502x_sens_release_now,
++                                            NULL);
++    }
++    timer_mod(g_sens_release_timer,
++              qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) +
++              g_sens_release_delay_ms);
++}
++
++static const MemoryRegionOps best1502x_sens_shmem_ops = {
++    .read = best1502x_sens_shmem_read,
++    .write = best1502x_sens_shmem_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++/* sensor watchdog: absorb unlock/load/control writes, never reset
++ * the machine from here (the AP watchdog path is bes_pmu's) */
++static uint64_t best1502x_sens_wdt_read(void *opaque, hwaddr offset,
++                                        unsigned size)
++{
++    return 0;
++}
++
++static void best1502x_sens_wdt_write(void *opaque, hwaddr offset,
++                                     uint64_t value, unsigned size)
++{
++}
++
++static const MemoryRegionOps best1502x_sens_wdt_ops = {
++    .read = best1502x_sens_wdt_read,
++    .write = best1502x_sens_wdt_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++/*
++ * Early sensor address-space pieces that must exist before the
++ * sensor flash controller is mapped (0x50160000 sits inside the
++ * sensor peripheral window): the unimp container (records every
++ * unmodelled sensor-subsystem access), the sensor BT exchange
++ * RAM, a BT-subsystem register container, and the cache-control
++ * RAM word.
++ */
++static void best1502x_sens_early_init(MemoryRegion *sysmem)
++{
++    static MemoryRegion periph, bt_exch2, bt_regs, cache_ctl;
++    DeviceState *unimp;
++
++    memory_region_init(&periph, NULL, "best1502x.sens_periph",
++                       BEST1502X_SENS_PERIPH_SIZE);
++    unimp = qdev_new(TYPE_UNIMPLEMENTED_DEVICE);
++    qdev_prop_set_string(unimp, "name", "bes.sens_periph");
++    qdev_prop_set_uint64(unimp, "size", BEST1502X_SENS_PERIPH_SIZE);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(unimp), &error_fatal);
++    memory_region_add_subregion_overlap(&periph, 0,
++        sysbus_mmio_get_region(SYS_BUS_DEVICE(unimp), 0), -1000);
++    memory_region_add_subregion(sysmem, BEST1502X_SENS_PERIPH_BASE,
++                                &periph);
++
++    memory_region_init_ram(&bt_exch2, NULL, "best1502x.bt_exch2",
++                           BEST1503_BT_EXCH_SIZE, &error_fatal);
++    memory_region_add_subregion(sysmem, BEST1502X_BT_EXCH2_BASE,
++                                &bt_exch2);
++
++    /* BT subsystem registers the sensor BT driver touches
++     * (0xD0330000 BT_CMU is bes.btss; 0xD0340000/0xD0350000 are
++     * unmodelled): absorb + log instead of dropping silently */
++    memory_region_init(&bt_regs, NULL, "best1502x.bt_regs", 0x100000);
++    unimp = qdev_new(TYPE_UNIMPLEMENTED_DEVICE);
++    qdev_prop_set_string(unimp, "name", "bes.bt_regs");
++    qdev_prop_set_uint64(unimp, "size", 0x100000);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(unimp), &error_fatal);
++    memory_region_add_subregion_overlap(&bt_regs, 0,
++        sysbus_mmio_get_region(SYS_BUS_DEVICE(unimp), 0), -1000);
++    memory_region_add_subregion_overlap(sysmem, 0xD0300000, &bt_regs, -1);
++
++    /* sensor cache control enable word (AP has 0x07FFA000/C000) */
++    memory_region_init_ram(&cache_ctl, NULL, "best1502x.sens_cachectl",
++                           0x1000, &error_fatal);
++    memory_region_add_subregion(sysmem, 0x07FFE000, &cache_ctl);
++    *(uint32_t *)memory_region_get_ram_ptr(&cache_ctl) = 1;
++}
++
++/*
++ * Sensor CPU + its peripherals, wired to the AP CMU (MCU2SENS
++ * doorbell) and to bes.btss as the second band host.  Called at
++ * the end of best1503_init once cmu/btss exist.
++ */
++static void best1502x_sensor_init(MachineState *machine,
++                                  MemoryRegion *sysmem, Clock *sysclk,
++                                  DeviceState *armv7m, DeviceState *cmu,
++                                  DeviceState *btss)
++{
++    static MemoryRegion view, bus, pool, wdt;
++    DeviceState *sens, *sens_cmu;
++    Clock *refclk;
++    int i;
++
++    /* private view: shared bus + secondary heap pool overlay
++     * (0x20200200..0x20227E00 is past the shared 2MB SRAM; the AP
++     * does not see this RAM) */
++    memory_region_init(&view, NULL, "best1502x.sensor", 0x100000000ULL);
++    memory_region_init_alias(&bus, NULL, "best1502x.sensor_bus", sysmem, 0,
++                             0x100000000ULL);
++    memory_region_add_subregion_overlap(&view, 0, &bus, 0);
++    memory_region_init_ram(&pool, NULL, "best1502x.sens_pool", 0x28000,
++                           &error_fatal);
++    memory_region_add_subregion_overlap(&view, 0x20200000, &pool, 1);
++
++    sens = qdev_new(TYPE_ARMV7M);
++    object_property_add_child(OBJECT(machine), "armv7m-sensor",
++                              OBJECT(sens));
++    qdev_prop_set_uint32(sens, "num-irq", BEST1502X_SENS_NUM_IRQ);
++    qdev_prop_set_uint8(sens, "num-prio-bits", BEST1503_NUM_PRIO_BITS);
++    /* Cortex-M33 inferred: MSPLIM + single-precision FPU in the
++     * startup code, same class as the AP core on this SoC */
++    qdev_prop_set_string(sens, "cpu-type", ARM_CPU_TYPE_NAME("cortex-m33"));
++    qdev_prop_set_bit(sens, "start-powered-off", true);
++    qdev_prop_set_bit(sens, "enable-bitband", true);
++    qdev_prop_set_uint32(sens, "mpu-ns-regions", 8);
++    qdev_prop_set_uint32(sens, "mpu-s-regions", 8);
++    qdev_connect_clock_in(sens, "cpuclk", sysclk);
++    /* SysTick external reference: 16kHz like the AP side of
++     * best1502x (inferred; sensor tick is tickless-alarm driven) */
++    refclk = clock_new(OBJECT(machine), "SENS_REFCLK");
++    clock_set_hz(refclk, 16000);
++    qdev_connect_clock_in(sens, "refclk", refclk);
++    object_property_set_link(OBJECT(sens), "memory", OBJECT(&view),
++                             &error_fatal);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(sens), &error_fatal);
++    g_sens = ARMV7M(sens);
++    qemu_register_reset(best1502x_sens_cpu_reset, NULL);
++
++    /* MCU2SENS shared publish words overlay (release gate) */
++    {
++        static MemoryRegion shmem, shmemx;
++
++        memory_region_init_io(&shmem, NULL, &best1502x_sens_shmem_ops,
++                              NULL, "best1502x.sens_shmem", 8);
++        memory_region_add_subregion_overlap(sysmem, 0x201F8000, &shmem, 10);
++        /* RAMX alias of the same words (sensor publishes via it) */
++        memory_region_init_io(&shmemx, NULL, &best1502x_sens_shmem_ops,
++                              NULL, "best1502x.sens_shmemx", 8);
++        memory_region_add_subregion_overlap(sysmem, 0x003F8000, &shmemx, 10);
++    }
++
++    /* SENS_CMU: same CMU block as MCU_CMU, IPC pair at +0x98 */
++    sens_cmu = qdev_new(TYPE_BES_CMU);
++    qdev_prop_set_uint32(sens_cmu, "ipc-offset", 0x98);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(sens_cmu), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(sens_cmu), 0, BEST1502X_SENS_CMU_BASE);
++    /* BT intersys IRQs tx0/tx1/rx0/rx1 = 22/23/24/25 (table bytes) */
++    {
++        static const int bt_irq[4] = { 22, 23, 24, 25 };
++
++        for (i = 0; i < 4; i++) {
++            qdev_connect_gpio_out_named(sens_cmu, "intersys-irq", i,
++                                        qdev_get_gpio_in(sens, bt_irq[i]));
++        }
++    }
++    /* MCU2SENS doorbell both ways */
++    {
++        /* inferred placeholder IRQ numbers, see header comment */
++        /* IRQ byte tables in the IPC structs (runtime dumps):
++         * sensor rx0/rx1/tx0/tx1 = 26/27/34/35, AP = 53/54/57/58 */
++        static const int sens_ipc_irq[4] = { 26, 27, 34, 35 };
++        static const int ap_ipc_irq[4] = { 53, 54, 57, 58 };
++
++        for (i = 0; i < 4; i++) {
++            qdev_connect_gpio_out_named(sens_cmu, "ipc-irq", i,
++                                        qdev_get_gpio_in(sens,
++                                                         sens_ipc_irq[i]));
++            qdev_connect_gpio_out_named(cmu, "ipc-irq", i,
++                                        qdev_get_gpio_in(armv7m,
++                                                         ap_ipc_irq[i]));
++        }
++    }
++    for (i = 0; i < 2; i++) {
++        qdev_connect_gpio_out_named(sens_cmu, "ipc-ind", i,
++            qdev_get_gpio_in_named(cmu, "ipc-peer-ind", i));
++        qdev_connect_gpio_out_named(cmu, "ipc-ind", i,
++            qdev_get_gpio_in_named(sens_cmu, "ipc-peer-ind", i));
++        if (i == 0) {
++            qdev_connect_gpio_out_named(cmu, "ipc-ind-mirror", i,
++                qemu_allocate_irq(best1502x_sens_release_irq, NULL, 0));
++        }
++        /* sensor as second BT host */
++        qdev_connect_gpio_out_named(sens_cmu, "bt-doorbell", i,
++            qdev_get_gpio_in_named(btss, "doorbell2", i));
++        qdev_connect_gpio_out_named(sens_cmu, "bt-rx-unmask", i,
++            qdev_get_gpio_in_named(btss, "rx-unmask2", i));
++        qdev_connect_gpio_out_named(btss, "ind-ack2", i,
++            qdev_get_gpio_in_named(sens_cmu, "bt-ind-ack", i));
++        qdev_connect_gpio_out_named(btss, "bt2mcu2", i,
++            qdev_get_gpio_in_named(sens_cmu, "bt2mcu", i));
++    }
++
++    /* watchdog stub */
++    memory_region_init_io(&wdt, NULL, &best1502x_sens_wdt_ops, NULL,
++                          "best1502x.sens_wdt", 0x1000);
++    memory_region_add_subregion(sysmem, BEST1502X_SENS_WDT_BASE, &wdt);
++
++    /* Sensor GPDMA @0x50120000 (hal_dma base literal, handler
++     * 0x060eaa02 reads +4/+0xc status, clears +8/+0x10; channel
++     * regs +0x100+ch*0x20 -- same PL080+BES layout as AP DMA).
++     * Without it AppBringUp blocks forever in max86174_register
++     * SPI-DMA part-id read and rcS/miwear_bluetooth never start.
++     * IRQ2 proven: irq table entry 2 arg=0x60eaa61 (DMA handler); 31 is GPIO. */
++    {
++        DeviceState *sdma = qdev_new(TYPE_BES_DMA);
++
++        object_property_set_link(OBJECT(sdma), "downstream",
++                                 OBJECT(&view), &error_fatal);
++        /* 2ms: 100us proved too short in phase10 runs (sensor
++         * hal_dma_sg_2d_start:599 assert every boot under load;
++         * starter path needs to finish channel setup first) */
++        qdev_prop_set_uint32(sdma, "irq-delay-ns", 2000000);
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(sdma), &error_fatal);
++        sysbus_mmio_map(SYS_BUS_DEVICE(sdma), 0, 0x50120000);
++        sysbus_connect_irq(SYS_BUS_DEVICE(sdma), 0,
++                           qdev_get_gpio_in(sens, 2));
++        /* SPI/UART FIFOs behind the request lines are modelled as
++         * always ready (inferred stub, like the BT RF FIFO): the
++         * PL022 instances do not drive DMA requests yet */
++        for (i = 0; i < BES_DMA_REQ_LINES; i++) {
++            qemu_irq_raise(qdev_get_gpio_in_named(sdma, "dma-req", i));
++        }
++    }
++
++    /* SP804 timers: timer0 slow (16kHz), timer1 fast (6MHz),
++     * mirroring the AP MCU_TIMER0/1 split (inferred) */
++    {
++        static const struct {
++            uint32_t base, freq;
++            int irq0, irq1;
++        } timers[] = {
++            /* sched/tickless timer proven: hal_sched_timer_setup
++             * (0x060e7064) sets struct @0x20192840 base=0x50002000,
++             * irq=9, alarm_id=1 (sub-timer 1); sub0 IRQ8 inferred.
++             * Wiring sub1 elsewhere left sensor tickless alarms
++             * (e.g. miwear_bluetooth 15s btstack init) never firing. */
++            { BEST1502X_SENS_TIMER0_BASE, BEST1503_SLOW_TIMER_FRQ, 8, 9 },
++            /* fast timer: IRQ numbers inferred placeholders */
++            { BEST1502X_SENS_TIMER1_BASE, BEST1503_FAST_TIMER_FRQ, 10, 11 },
++        };
++
++        for (i = 0; i < ARRAY_SIZE(timers); i++) {
++            DeviceState *tmr = qdev_new("sp804");
++
++            qdev_prop_set_uint32(tmr, "freq0", timers[i].freq);
++            qdev_prop_set_uint32(tmr, "freq1", timers[i].freq);
++            qdev_prop_set_bit(tmr, "split-irq", true);
++            qdev_prop_set_bit(tmr, "count-zero", true);
++            sysbus_realize_and_unref(SYS_BUS_DEVICE(tmr), &error_fatal);
++            sysbus_mmio_map(SYS_BUS_DEVICE(tmr), 0, timers[i].base);
++            sysbus_connect_irq(SYS_BUS_DEVICE(tmr), 0,
++                               qdev_get_gpio_in(sens, timers[i].irq0));
++            sysbus_connect_irq(SYS_BUS_DEVICE(tmr), 1,
++                               qdev_get_gpio_in(sens, timers[i].irq1));
++        }
++    }
++
++    /* PL011 UARTs (hal_uart table); serial_hd 3/4 when provided */
++    {
++        static const struct {
++            uint32_t base;
++            int irq;
++        } uarts[] = {
++            { 0x5000A000, 40 },
++            { 0x5000B000, 41 },
++        };
++
++        for (i = 0; i < ARRAY_SIZE(uarts); i++) {
++            DeviceState *uart = qdev_new("pl011");
++            Chardev *chr = serial_hd(3 + i);
++
++            if (chr) {
++                qdev_prop_set_chr(uart, "chardev", chr);
++            }
++            qdev_connect_clock_in(uart, "clk", sysclk);
++            sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), &error_fatal);
++            sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, uarts[i].base);
++            sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0,
++                               qdev_get_gpio_in(sens, uarts[i].irq));
++        }
++    }
++
++    /* PL022 SPI (hal_spi table bases; no IRQ wiring yet).
++     * Register layout matches the firmware HAL: CR0 +0x00, CR1 +0x04
++     * (bit1 enable), DR +0x08, SR +0x0C (bit4 BSY, bit2 RNE),
++     * ICR +0x20.  hal_spi_send_id polls BSY without draining RX, so
++     * RX overflow must drop data rather than stall TX (otherwise
++     * bes_main spins forever in the send path after 8 bytes). */
++    {
++        static const uint32_t spis[] = { 0x50009000, 0x50007000, 0x50008000 };
++
++        for (i = 0; i < ARRAY_SIZE(spis); i++) {
++            DeviceState *spi = qdev_new("pl022");
++
++            qdev_prop_set_bit(spi, "rx-overflow-drop", true);
++            sysbus_realize_and_unref(SYS_BUS_DEVICE(spi), &error_fatal);
++            sysbus_mmio_map(SYS_BUS_DEVICE(spi), 0, spis[i]);
++        }
++    }
++
++    info_report("best1502x: sensor core executing vela_sensor.bin "
++                "(reset-direct entry %#x)", BEST1502X_SENS_ENTRY);
++}
++
+ static void best1503_init(MachineState *machine, BesImage *img,
+                           const BesBoard *board)
+ {
+@@ -346,6 +813,12 @@ static void best1503_init(MachineState *machine, BesImage *img,
+     static MemoryRegion psram, psram_nc, psramx;
+     Clock *sysclk;
+     DeviceState *armv7m, *gpio, *fc1 = NULL, *pmu = NULL, *charger = NULL;
++    DeviceState *cmu_dev = NULL, *btss_dev = NULL;
++    /* sensor-core execution: best1502x only, -M sensor-exec=off
++     * restores the AP-only model */
++    bool sens_exec = g_str_equal(board->chip, "best1502x") &&
++                     bms->sensor_exec;
++    g_sens_release_delay_ms = bms->sensor_release_delay_ms;
+ 
+     /* firmware layout: parsed by the machine (single source of truth) */
+     g_img = img;
+@@ -364,13 +837,29 @@ static void best1503_init(MachineState *machine, BesImage *img,
+      * 固件/Canopus 会读 MPU_TYPE.DREGION 校验。 */
+     qdev_prop_set_uint32(armv7m, "mpu-ns-regions", 8);
+     qdev_prop_set_uint32(armv7m, "mpu-s-regions", 8);
+-    if (g_str_equal(board->chip, "best1502p")) {
++    if (bes_is_best1502(board)) {
+         /* mpu_setup (sub_C966A8C) asserts MPU_TYPE.DREGION == 8 */
+         qdev_prop_set_uint32(armv7m, "mpu-ns-regions", 8);
+         qdev_prop_set_uint32(armv7m, "mpu-s-regions", 8);
+     }
+     qdev_connect_clock_in(armv7m, "cpuclk", sysclk);
+-    qdev_connect_clock_in(armv7m, "refclk", sysclk);
++    if (g_str_equal(board->chip, "best1502x")) {
++        /* m67 SysTick uses the external reference clock at 16 kHz:
++         * firmware up_timer_initialize (0x0c60acf6) calls the SysTick
++         * setup (0x0c30eb7c) with clksource=0 (external) and
++         * freq=0x3e80=16000, and the handler programs LOAD in 16 kHz
++         * counts (LOAD=15/16 for the 1 ms tick).  Feeding refclk with
++         * the 208 MHz sysclk made SysTick fire ~13000x too fast; the
++         * interrupt storm starved the miwear init thread so LVGL
++         * refresh was never armed and the miwear_init.c:702 refresh
++         * watchdog asserted.  Other chips keep the previous wiring
++         * until their firmware's SysTick setup is checked. */
++        Clock *refclk = clock_new(OBJECT(machine), "REFCLK");
++        clock_set_hz(refclk, 16000);
++        qdev_connect_clock_in(armv7m, "refclk", refclk);
++    } else {
++        qdev_connect_clock_in(armv7m, "refclk", sysclk);
++    }
+     object_property_set_link(OBJECT(armv7m), "memory",
+                              OBJECT(sysmem), &error_fatal);
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(armv7m), &error_fatal);
+@@ -443,7 +932,7 @@ static void best1503_init(MachineState *machine, BesImage *img,
+     }
+ 
+     /* ---- SRAM：SDK 确认物理总量 1.4MB（不依赖固件布局计算） ---- */
+-    uint32_t sram_size = g_str_equal(board->chip, "best1502p") ? BEST1502P_SRAM_SIZE
++    uint32_t sram_size = bes_is_best1502(board) ? BEST1502P_SRAM_SIZE
+                                                               : BEST1503_SRAM_SIZE;
+ 
+     memory_region_init_ram(&sram, NULL, "best1503.sram", sram_size,
+@@ -519,8 +1008,11 @@ static void best1503_init(MachineState *machine, BesImage *img,
+         sysbus_mmio_map(SYS_BUS_DEVICE(fc1), 1, BEST1503_FLASH1_NC_BASE);
+     }
+ 
+-    if (g_str_equal(board->chip, "best1502p")) {
+-        best1502p_sens_flash_init(machine, sysmem);
++    if (sens_exec) {
++        best1502x_sens_early_init(sysmem);
++    }
++    if (bes_is_best1502(board)) {
++        best1502p_sens_flash_init(machine, sysmem, board);
+     }
+ 
+     /* ---- 伪 boot 向量表 @0x0（模拟 boot ROM 跳转，不碰固件） ---- */
+@@ -634,21 +1126,25 @@ static void best1503_init(MachineState *machine, BesImage *img,
+ 
+             qdev_prop_set_uint32(pmu, prop, board->gpadc_mv[i]);
+         }
+-        if (g_str_equal(board->chip, "best1502p")) {
+-            /* AP 启动 sub_C0C1E40：pmu_read(0x3000) >> 4 须为 0xC0D */
+-            qdev_prop_set_uint32(pmu, "chip-id", 0xC0D0);
++        if (bes_is_best1502(board)) {
++            /* AP startup: pmu_read(0x3000) >> 4 must be 0xC0D on
++             * best1502p (sub_C0C1E40), 0x152 on best1502x (m67
++             * firmware file 0x191c: (id >> 4) - 0x152 == 0) */
++            qdev_prop_set_uint32(pmu, "chip-id",
++                                 g_str_equal(board->chip, "best1502x") ?
++                                 0x1520 : 0xC0D0);
+             qdev_prop_set_bit(pmu, "pwrkey-irq", true);
+         }
+         sysbus_realize_and_unref(SYS_BUS_DEVICE(pmu), &error_fatal);
+         sysbus_mmio_map(SYS_BUS_DEVICE(pmu), 0, 0x40009000);
+         sysbus_connect_irq(SYS_BUS_DEVICE(pmu), 0,
+                            qdev_get_gpio_in(armv7m, BEST1503_PMU_IRQ));
+-        if (!g_str_equal(board->chip, "best1502p")) {
++        if (!bes_is_best1502(board)) {
+             qdev_connect_gpio_out_named(pmu, "charger-irq", 0,
+                                         qdev_get_gpio_in(armv7m,
+                                                     BEST1503_CHARGER_IRQ));
+         }
+-        if (g_str_equal(board->chip, "best1502p")) {
++        if (bes_is_best1502(board)) {
+             static MemoryRegion pwrkey;
+ 
+             memory_region_init_io(&pwrkey, OBJECT(pmu), &best1502p_pwrkey_ops,
+@@ -747,6 +1243,11 @@ static void best1503_init(MachineState *machine, BesImage *img,
+                 qdev_prop_set_uint32(DEVICE(tp), "reg-version",
+                                      board->touch.fw_version);
+             }
++            if (object_property_find(OBJECT(tp), "chip-id") &&
++                board->touch.chip_id) {
++                qdev_prop_set_uint32(DEVICE(tp), "chip-id",
++                                     board->touch.chip_id);
++            }
+             if (object_property_find(OBJECT(tp), "hyn92xx")) {
+                 qdev_prop_set_bit(DEVICE(tp), "hyn92xx", board->touch.hyn92xx);
+             }
+@@ -792,7 +1293,7 @@ static void best1503_init(MachineState *machine, BesImage *img,
+              n++) {
+             qemu_irq in;
+ 
+-            if (g_str_equal(board->chip, "best1502p") &&
++            if (bes_is_best1502(board) &&
+                 (board->keys[n].gpio == BEST1502P_PWRKEY_PIN ||
+                  board->keys[n].gpio == BEST1502P_PWRKEY_PIN_Q65)) {
+                 in = qdev_get_gpio_in_named(pmu, "pwrkey", 0);
+@@ -827,7 +1328,7 @@ static void best1503_init(MachineState *machine, BesImage *img,
+ 
+         object_property_set_link(OBJECT(gpu), "downstream", OBJECT(sysmem),
+                                  &error_fatal);
+-        if (g_str_equal(board->chip, "best1502p")) {
++        if (bes_is_best1502(board)) {
+             /* p65 的 VGLite 按纹素编程坐标（vsi_vglite.c） */
+             qdev_prop_set_bit(gpu, "unnormalized", true);
+         }
+@@ -863,6 +1364,8 @@ static void best1503_init(MachineState *machine, BesImage *img,
+                                qdev_get_gpio_in_named(dma[1], "dma-req",
+                                     g_str_equal(board->chip, "best1502p") ?
+                                     BEST1502P_FLASH1_DMA_REQ :
++                                    g_str_equal(board->chip, "best1502x") ?
++                                    BEST1502X_FLASH1_DMA_REQ :
+                                     BEST1503_FLASH1_DMA_REQ));
+         }
+ 
+@@ -875,6 +1378,12 @@ static void best1503_init(MachineState *machine, BesImage *img,
+                                         qdev_get_gpio_in_named(dma[0], "dma-req",
+                                             BEST1503_CODEC_RX_DMA_REQ));
+         }
++
++        /* best1502x BT RF 采样 FIFO 恒就绪 stub（见 BEST1502X_RF_DMA_REQ） */
++        if (g_str_equal(board->chip, "best1502x")) {
++            qemu_irq_raise(qdev_get_gpio_in_named(dma[0], "dma-req",
++                                                  BEST1502X_RF_DMA_REQ));
++        }
+     }
+ 
+     /* PSRAM 控制器对 @0x40168000（PHY）+ @0x40160000（MC/MGR 引擎） */
+@@ -893,6 +1402,8 @@ static void best1503_init(MachineState *machine, BesImage *img,
+     /* MCU_CMU @0x40000000（覆盖 unimp 窗口） */
+     {
+         DeviceState *cmu = qdev_new(TYPE_BES_CMU);
++
++        cmu_dev = cmu;
+         int i;
+ 
+         sysbus_realize_and_unref(SYS_BUS_DEVICE(cmu), &error_fatal);
+@@ -908,12 +1419,14 @@ static void best1503_init(MachineState *machine, BesImage *img,
+         /* BT 子系统：CMU ISIRQ 邮箱的对端 */
+         DeviceState *btss = qdev_new(TYPE_BES_BTSS);
+ 
++        btss_dev = btss;
++
+         object_property_set_link(OBJECT(btss), "downstream", OBJECT(sysmem),
+                                  &error_fatal);
+         qdev_prop_set_uint32(btss, "shared-table", BEST1503_BT_MBOX_TABLE);
+         qdev_prop_set_uint32(btss, "exch-base", BEST1503_BT_EXCH_BASE);
+         qdev_prop_set_uint32(btss, "exch-size", BEST1503_BT_EXCH_SIZE);
+-        if (g_str_equal(board->chip, "best1502p")) {
++        if (bes_is_best1502(board)) {
+             /* best1502p (p65, q65) hal_intersys: word [8 * ch] holds descriptor directly */
+             qdev_prop_set_bit(btss, "rx-head-direct", true);
+             /* channel 0 carries HCI; channel 1 carries 8-byte control messages */
+@@ -922,18 +1435,38 @@ static void best1503_init(MachineState *machine, BesImage *img,
+              * 回复须远早于此；HCI_Reset 则像真控制器一样要一段时间 */
+             qdev_prop_set_uint32(btss, "latency-us", 0);
+             qdev_prop_set_uint32(btss, "reset-latency-us", 100000);
++            if (g_str_equal(board->chip, "best1502x")) {
++                /* m67 polls for the controller's boot events after
++                 * opening the mailbox; see btss_rx_unmask */
++                qdev_prop_set_bit(btss, "boot-events", true);
++                qdev_prop_set_uint32(btss, "boot-flag", 0xC0007B70);
++                if (sens_exec) {
++                    /* sensor HCI host as second band host: its
++                     * exchange RAM and data-done bits (18/19) */
++                    qdev_prop_set_uint32(btss, "exch-base2",
++                                         BEST1502X_BT_EXCH2_BASE);
++                    qdev_prop_set_uint8(btss, "data-done-shift2", 18);
++                }
++            }
+         }
+         sysbus_realize_and_unref(SYS_BUS_DEVICE(btss), &error_fatal);
+         sysbus_mmio_map(SYS_BUS_DEVICE(btss), 0, BEST1503_BT_CMU_BASE);
+         for (i = 0; i < 2; i++) {
+             qdev_connect_gpio_out_named(cmu, "bt-doorbell", i,
+                 qdev_get_gpio_in_named(btss, "doorbell", i));
++            qdev_connect_gpio_out_named(cmu, "bt-rx-unmask", i,
++                qdev_get_gpio_in_named(btss, "rx-unmask", i));
+             qdev_connect_gpio_out_named(btss, "ind-ack", i,
+                 qdev_get_gpio_in_named(cmu, "bt-ind-ack", i));
+             qdev_connect_gpio_out_named(btss, "bt2mcu", i,
+                 qdev_get_gpio_in_named(cmu, "bt2mcu", i));
+         }
+     }
++
++    if (sens_exec) {
++        best1502x_sensor_init(machine, sysmem, sysclk, armv7m,
++                              cmu_dev, btss_dev);
++    }
+ }
+ 
+ static const BesSoc best1503_soc = {
+@@ -951,10 +1484,21 @@ static const BesSoc best1502p_soc = {
+     .init = best1503_init,
+ };
+ 
++/*
++ * best1502x (BES2700iBP, Band 8 Pro m67) on the same model: firmware
++ * boot info CHIP=best1502x, DSI host at 0x40230000 and SRAM references
++ * past the best1503 1.4MB (0x20166xxx) match the best1502 family.
++ */
++static const BesSoc best1502x_soc = {
++    .chip = "best1502x",
++    .init = best1503_init,
++};
++
+ static void best1503_register(void)
+ {
+     bes_soc_register(&best1503_soc);
+     bes_soc_register(&best1502p_soc);
++    bes_soc_register(&best1502x_soc);
+ }
+ 
+ type_init(best1503_register)
+diff --git a/hw/misc/bes_btss.c b/hw/misc/bes_btss.c
+index f966752..cf3d472 100644
+--- a/hw/misc/bes_btss.c
++++ b/hw/misc/bes_btss.c
+@@ -106,10 +106,15 @@ static void btss_stl(BesBtssState *s, uint32_t addr, uint32_t val)
+ 
+ /* ---- BT -> MCU path ---- */
+ 
+-static void btss_publish(BesBtssState *s, int ch)
++static uint32_t btss_exch_base(BesBtssState *s, int host)
+ {
+-    BesBtssChan *c = &s->chan[ch];
+-    uint32_t base = s->exch_base + ch * EXCH_CHAN_SPAN;
++    return host && s->exch_base2 ? s->exch_base2 : s->exch_base;
++}
++
++static void btss_publish(BesBtssState *s, int host, int ch)
++{
++    BesBtssChan *c = &s->chan[host][ch];
++    uint32_t base = btss_exch_base(s, host) + ch * EXCH_CHAN_SPAN;
+     uint32_t data = base + EXCH_DATA_OFF;
+     uint32_t prev = 0;
+     unsigned n;
+@@ -148,17 +153,18 @@ static void btss_publish(BesBtssState *s, int ch)
+     btss_stl(s, s->shared_table + 8 * ch,
+              s->rx_head_direct ? base + EXCH_DESC_OFF : base + EXCH_HEAD_OFF);
+     trace_bes_btss_publish(ch, n);
+-    qemu_set_irq(s->bt2mcu[ch], 1);
++    qemu_set_irq(s->bt2mcu[host][ch], 1);
+ }
+ 
+ /* wake up when the next unpublished message is due */
+ static void btss_schedule(BesBtssState *s)
+ {
+     int64_t next = INT64_MAX;
+-    int ch;
++    int host, ch;
+ 
++    for (host = 0; host < 2; host++)
+     for (ch = 0; ch < BES_BTSS_CHANNELS; ch++) {
+-        BesBtssChan *c = &s->chan[ch];
++        BesBtssChan *c = &s->chan[host][ch];
+ 
+         if (!c->inflight && c->q_count) {
+             next = MIN(next, c->q[c->q_head].ready_us);
+@@ -171,10 +177,10 @@ static void btss_schedule(BesBtssState *s)
+     }
+ }
+ 
+-static void btss_queue(BesBtssState *s, int ch, const uint8_t *data,
+-                       unsigned len)
++static void btss_queue(BesBtssState *s, int host, int ch,
++                       const uint8_t *data, unsigned len)
+ {
+-    BesBtssChan *c = &s->chan[ch];
++    BesBtssChan *c = &s->chan[host][ch];
+     BesBtssMsg *m;
+ 
+     if (c->q_count == BES_BTSS_QUEUE_LEN || len > BES_BTSS_MSG_MAX) {
+@@ -197,7 +203,7 @@ static void btss_queue(BesBtssState *s, int ch, const uint8_t *data,
+     c->q_count++;
+     if (!s->reply_us) {
+         /* no latency: out within the access that caused it */
+-        btss_publish(s, ch);
++        btss_publish(s, host, ch);
+     }
+     btss_schedule(s);
+ }
+@@ -205,17 +211,18 @@ static void btss_queue(BesBtssState *s, int ch, const uint8_t *data,
+ static void btss_publish_timer(void *opaque)
+ {
+     BesBtssState *s = BES_BTSS(opaque);
+-    int ch;
++    int host, ch;
+ 
++    for (host = 0; host < 2; host++)
+     for (ch = 0; ch < BES_BTSS_CHANNELS; ch++) {
+-        btss_publish(s, ch);
++        btss_publish(s, host, ch);
+     }
+     btss_schedule(s);
+ }
+ 
+ unsigned btss_band_queue_free(BesBtssState *s)
+ {
+-    return BES_BTSS_QUEUE_LEN - s->chan[s->hci_ch].q_count;
++    return BES_BTSS_QUEUE_LEN - s->chan[s->hci_host][s->hci_ch[s->hci_host]].q_count;
+ }
+ 
+ bool btss_band_acl(BesBtssState *s, const uint8_t *pkt, unsigned len)
+@@ -223,13 +230,13 @@ bool btss_band_acl(BesBtssState *s, const uint8_t *pkt, unsigned len)
+     if (!btss_band_queue_free(s)) {
+         return false;
+     }
+-    btss_queue(s, s->hci_ch, pkt, len);
++    btss_queue(s, s->hci_host, s->hci_ch[s->hci_host], pkt, len);
+     return true;
+ }
+ 
+-static void btss_rx_done(BesBtssState *s, int ch)
++static void btss_rx_done(BesBtssState *s, int host, int ch)
+ {
+-    BesBtssChan *c = &s->chan[ch];
++    BesBtssChan *c = &s->chan[host][ch];
+ 
+     if (!c->inflight) {
+         return;
+@@ -237,11 +244,12 @@ static void btss_rx_done(BesBtssState *s, int ch)
+     c->q_head = (c->q_head + c->inflight) % BES_BTSS_QUEUE_LEN;
+     c->q_count -= c->inflight;
+     c->inflight = 0;
+-    btss_stl(s, s->exch_base + ch * EXCH_CHAN_SPAN + EXCH_HEAD_OFF, 0);
+-    qemu_set_irq(s->bt2mcu[ch], 0);
+-    btss_publish(s, ch);
++    btss_stl(s, btss_exch_base(s, host) + ch * EXCH_CHAN_SPAN +
++             EXCH_HEAD_OFF, 0);
++    qemu_set_irq(s->bt2mcu[host][ch], 0);
++    btss_publish(s, host, ch);
+     btss_schedule(s);
+-    if (ch == s->hci_ch) {
++    if (host == s->hci_host && ch == s->hci_ch[host]) {
+         btss_link_band_drained(s);
+     }
+ }
+@@ -261,7 +269,12 @@ void btss_event(BesBtssState *s, int side, uint8_t code,
+     memcpy(pkt + 3, params, plen);
+     trace_bes_btss_event(side, code, plen);
+     if (side == BTSS_BAND) {
+-        btss_queue(s, s->hci_ch, pkt, 3 + plen);
++        /* replies go to the host whose command is running;
++         * unsolicited events to the HCI host (sensor on best1502x,
++         * the AP until it first sends a standard HCI command) */
++        int host = s->cur_host >= 0 ? s->cur_host : s->hci_host;
++
++        btss_queue(s, host, s->hci_ch[host], pkt, 3 + plen);
+     } else {
+         btss_link_peer_send(s, pkt, 3 + plen);
+     }
+@@ -691,12 +704,12 @@ void btss_hci_command(BesBtssState *s, int side, const uint8_t *cmd,
+     s->reply_us = s->latency_us;
+ }
+ 
+-/* one MCU -> BT message */
+-static void btss_mcu_message(BesBtssState *s, int ch, uint8_t mbx,
++/* one MCU -> BT message from band host "host" (0 = AP, 1 = sensor) */
++static void btss_mcu_message(BesBtssState *s, int host, int ch, uint8_t mbx,
+                              const uint8_t *data, unsigned len)
+ {
+     trace_bes_btss_rx(ch, mbx, len, len ? data[0] : 0);
+-    s->chan[ch].mbx = mbx;
++    s->chan[host][ch].mbx = mbx;
+     if (!len) {
+         return;
+     }
+@@ -706,12 +719,21 @@ static void btss_mcu_message(BesBtssState *s, int ch, uint8_t mbx,
+                       "0x%02x ignored\n", ch, len, data[0]);
+         return;
+     }
++    s->cur_host = host;
+     switch (data[0]) {
+     case H4_CMD:
+-        s->hci_ch = ch;
++        s->hci_ch[host] = ch;
++        /* A standard (non-vendor) HCI command marks its sender as
++         * the HCI host for unsolicited events; the AP's vendor
++         * FCxx init on best1502x must not steal them from the
++         * sensor host that runs the real stack. */
++        if (len >= 3 && data[2] != 0xFC) {
++            s->hci_host = host;
++        }
+         btss_hci_command(s, BTSS_BAND, data, len);
+         break;
+     case H4_ACL:
++        s->hci_host = host;
+         btss_link_acl(s, BTSS_BAND, data, len);
+         break;
+     default:
+@@ -719,12 +741,16 @@ static void btss_mcu_message(BesBtssState *s, int ch, uint8_t mbx,
+                       "(%u bytes) ignored\n", ch, data[0], len);
+         break;
+     }
++    s->cur_host = -1;
+ }
+ 
+-/* MCU2BT_DATA_IND for channel ch: consume the AP's in-flight list */
+-static void btss_doorbell(void *opaque, int ch, int level)
++/* MCU2BT_DATA_IND for channel ch: consume the host's in-flight list.
++ * Both band hosts publish through the same shared-table words
++ * (AP and sensor firmware tables are identical: tx head vars at
++ * table+4/+12); the doorbell line tells the controller which
++ * host sent, which is how the real BT core distinguishes them. */
++static void btss_doorbell_host(BesBtssState *s, int host, int ch, int level)
+ {
+-    BesBtssState *s = BES_BTSS(opaque);
+     uint32_t head_var, desc;
+     unsigned guard = 0;
+ 
+@@ -743,12 +769,61 @@ static void btss_doorbell(void *opaque, int ch, int level)
+ 
+         len = MIN(len, (uint32_t)sizeof(buf));
+         address_space_read(&s->as, data, MEMTXATTRS_UNSPECIFIED, buf, len);
+-        btss_mcu_message(s, ch, mbx, buf, len);
++        btss_mcu_message(s, host, ch, mbx, buf, len);
+         desc = next;
+     }
+     /* messages taken (or a bare doorbell, e.g. bt_drv register requests
+      * that only wait for the indication to drop) */
+-    qemu_irq_pulse(s->ind_ack[ch]);
++    qemu_irq_pulse(s->ind_ack[host][ch]);
++}
++
++static void btss_doorbell(void *opaque, int ch, int level)
++{
++    btss_doorbell_host(BES_BTSS(opaque), 0, ch, level);
++}
++
++static void btss_doorbell2(void *opaque, int ch, int level)
++{
++    btss_doorbell_host(BES_BTSS(opaque), 1, ch, level);
++}
++
++/* The host unmasked BT2MCU on channel ch. On best1502x the AP powers
++ * the BT core, loads its patch, opens mailbox (0, 0) and then polls a
++ * ready flag that only the controller's boot events set (m67 firmware
++ * 0x3c527972 polls, handler 0x3c527a28 matches 04 03 0b 00 then
++ * 04 05 04 00): the real core sends them spontaneously once booted.
++ * Modelled as pending until the host opens the receive path, so they
++ * cannot land before a handler exists. */
++static void btss_rx_unmask_host(BesBtssState *s, int host, int ch, int level)
++{
++    static const uint8_t boot1[11] = { 0 };
++    static const uint8_t boot2[4] = { 0 };
++
++    if (!level || !s->boot_events || s->boot_events_sent || ch != 0 ||
++        host != 0) {
++        return;
++    }
++    s->boot_events_sent = true;
++    if (s->boot_flag) {
++        /* the AP also polls this shared-memory byte for 2 (m67
++         * firmware 0x3c52777c, pointer at 0x3c1ec194 -> 0xc0007b70) */
++        address_space_stb(&s->as, s->boot_flag, 2,
++                          MEMTXATTRS_UNSPECIFIED, NULL);
++    }
++    s->cur_host = 0;
++    btss_event(s, BTSS_BAND, 0x03, boot1, sizeof(boot1));
++    btss_event(s, BTSS_BAND, 0x05, boot2, sizeof(boot2));
++    s->cur_host = -1;
++}
++
++static void btss_rx_unmask(void *opaque, int ch, int level)
++{
++    btss_rx_unmask_host(BES_BTSS(opaque), 0, ch, level);
++}
++
++static void btss_rx_unmask2(void *opaque, int ch, int level)
++{
++    btss_rx_unmask_host(BES_BTSS(opaque), 1, ch, level);
+ }
+ 
+ /* ---- BT_CMU register window ---- */
+@@ -769,7 +844,14 @@ static void btss_btcmu_write(void *opaque, hwaddr offset, uint64_t value,
+     if (offset == BTCMU_OFF_MCU_DATA_DONE) {
+         for (ch = 0; ch < BES_BTSS_CHANNELS; ch++) {
+             if (value & (1u << (s->data_done_shift + ch))) {
+-                btss_rx_done(s, ch);
++                btss_rx_done(s, 0, ch);
++            }
++            /* second band host (sensor): done bits 18/19 on
++             * best1502x (sensor rx-done helper 0x060e84b8 writes
++             * 0x40000/0x80000 here, AP writes 4/8) */
++            if (s->data_done_shift2 &&
++                (value & (1u << (s->data_done_shift2 + ch)))) {
++                btss_rx_done(s, 1, ch);
+             }
+         }
+         return;
+@@ -795,6 +877,10 @@ static void bes_btss_reset(DeviceState *dev)
+ 
+     memset(s->btcmu_regs, 0, sizeof(s->btcmu_regs));
+     memset(s->chan, 0, sizeof(s->chan));
++    s->boot_events_sent = false;
++    s->cur_host = -1;
++    s->hci_host = 0;
++    s->hci_ch[0] = s->hci_ch[1] = 0;
+     s->reply_us = s->latency_us;
+     timer_del(s->publish_timer);
+     btss_link_reset(s);
+@@ -828,9 +914,20 @@ static void bes_btss_init(Object *obj)
+     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->btcmu);
+     qdev_init_gpio_in_named(DEVICE(obj), btss_doorbell, "doorbell",
+                             BES_BTSS_CHANNELS);
+-    qdev_init_gpio_out_named(DEVICE(obj), s->ind_ack, "ind-ack",
++    qdev_init_gpio_in_named(DEVICE(obj), btss_rx_unmask, "rx-unmask",
++                            BES_BTSS_CHANNELS);
++    qdev_init_gpio_out_named(DEVICE(obj), s->ind_ack[0], "ind-ack",
++                             BES_BTSS_CHANNELS);
++    qdev_init_gpio_out_named(DEVICE(obj), s->bt2mcu[0], "bt2mcu",
++                             BES_BTSS_CHANNELS);
++    /* second band host (best1502x sensor HCI host) */
++    qdev_init_gpio_in_named(DEVICE(obj), btss_doorbell2, "doorbell2",
++                            BES_BTSS_CHANNELS);
++    qdev_init_gpio_in_named(DEVICE(obj), btss_rx_unmask2, "rx-unmask2",
++                            BES_BTSS_CHANNELS);
++    qdev_init_gpio_out_named(DEVICE(obj), s->ind_ack[1], "ind-ack2",
+                              BES_BTSS_CHANNELS);
+-    qdev_init_gpio_out_named(DEVICE(obj), s->bt2mcu, "bt2mcu",
++    qdev_init_gpio_out_named(DEVICE(obj), s->bt2mcu[1], "bt2mcu2",
+                              BES_BTSS_CHANNELS);
+ }
+ 
+@@ -839,13 +936,17 @@ static const Property bes_btss_props[] = {
+                      TYPE_MEMORY_REGION, MemoryRegion *),
+     DEFINE_PROP_UINT32("shared-table", BesBtssState, shared_table, 0),
+     DEFINE_PROP_UINT32("exch-base", BesBtssState, exch_base, 0),
++    DEFINE_PROP_UINT32("exch-base2", BesBtssState, exch_base2, 0),
+     DEFINE_PROP_UINT32("exch-size", BesBtssState, exch_size, 0),
+     DEFINE_PROP_UINT32("latency-us", BesBtssState, latency_us, 1000),
+     DEFINE_PROP_UINT32("reset-latency-us", BesBtssState, reset_latency_us, 0),
+     DEFINE_PROP_BOOL("rx-head-direct", BesBtssState, rx_head_direct, false),
++    DEFINE_PROP_BOOL("boot-events", BesBtssState, boot_events, false),
++    DEFINE_PROP_UINT32("boot-flag", BesBtssState, boot_flag, 0),
+     DEFINE_PROP_UINT16("hci-revision", BesBtssState, hci_revision, 0),
+     DEFINE_PROP_INT32("hci-channel", BesBtssState, hci_channel, -1),
+     DEFINE_PROP_UINT8("data-done-shift", BesBtssState, data_done_shift, 2),
++    DEFINE_PROP_UINT8("data-done-shift2", BesBtssState, data_done_shift2, 0),
+     DEFINE_PROP_STRING("bdaddr", BesBtssState, bdaddr_str[BTSS_BAND]),
+     DEFINE_PROP_STRING("peer-bdaddr", BesBtssState, bdaddr_str[BTSS_PEER]),
+     DEFINE_PROP_CHR("chardev", BesBtssState, radio),
+diff --git a/hw/misc/bes_btss_le.c b/hw/misc/bes_btss_le.c
+index 731224c..76379e0 100644
+--- a/hw/misc/bes_btss_le.c
++++ b/hw/misc/bes_btss_le.c
+@@ -10,7 +10,7 @@
+ #include "qemu/osdep.h"
+ #include "bes_btss_int.h"
+ 
+-#define LE_HANDLE               2
++#define LE_HANDLE_BASE          2   /* slot i uses handle 2 + i */
+ #define ADV_CONNECTABLE         (1 << 0)
+ #define ADV_DIRECTED            (1 << 2)
+ #define ADV_LEGACY              (1 << 4)
+@@ -22,10 +22,59 @@
+ #define LOCAL_HOST_TERM         0x16
+ #define CONNECTION_TIMEOUT      0x08
+ #define ACCEPT_LIST_FULL        0x07
++#define PIN_OR_KEY_MISSING      0x06
++#define EVT_ENCRYPT_CHANGE      0x08
++#define LE_SUBEVENT_LTK_REQUEST 0x05
++
++static BesBtssLeLink *le_by_handle(BesBtssState *s, uint16_t handle)
++{
++    unsigned i;
++
++    for (i = 0; i < ARRAY_SIZE(s->le_link); i++) {
++        if (s->le_link[i].up && (handle & 0x0fff) == s->le_link[i].handle) {
++            return &s->le_link[i];
++        }
++    }
++    return NULL;
++}
+ 
+ bool btss_le_handle(BesBtssState *s, uint16_t handle)
+ {
+-    return s->le_link.up && (handle & 0x0fff) == s->le_link.handle;
++    return le_by_handle(s, handle) != NULL;
++}
++
++/*
++ * A link is identified by the unordered pair of addresses its two ends
++ * use, so one controller pair can carry two links under distinct
++ * identities (phone + camera impersonation) but never two links
++ * between the same pair of identities.
++ */
++static bool le_pair_exists(BesBtssState *s, int side,
++                           const uint8_t local[6], const uint8_t remote[6])
++{
++    unsigned i;
++
++    for (i = 0; i < ARRAY_SIZE(s->le_link); i++) {
++        BesBtssLeLink *l = &s->le_link[i];
++
++        if (l->up && !memcmp(l->addr[side], local, 6) &&
++            !memcmp(l->addr[side ^ 1], remote, 6)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static BesBtssLeLink *le_free_slot(BesBtssState *s)
++{
++    unsigned i;
++
++    for (i = 0; i < ARRAY_SIZE(s->le_link); i++) {
++        if (!s->le_link[i].up) {
++            return &s->le_link[i];
++        }
++    }
++    return NULL;
+ }
+ 
+ void btss_le_event(BesBtssState *s, int side, const uint8_t *p, unsigned len)
+@@ -39,9 +88,9 @@ void btss_le_event(BesBtssState *s, int side, const uint8_t *p, unsigned len)
+     }
+ }
+ 
+-static void le_complete(BesBtssState *s, int side, uint8_t status)
++static void le_complete(BesBtssState *s, int side, BesBtssLeLink *link,
++                        uint8_t status)
+ {
+-    BesBtssLeLink *link = &s->le_link;
+     BesBtssHost *h = &s->host[side];
+     uint8_t p[31] = { 0 };
+     bool enhanced = h->le_event_mask & (UINT64_C(1) << 9);
+@@ -90,7 +139,7 @@ static void le_check(void *opaque)
+     BesBtssState *s = opaque;
+     unsigned side, i;
+ 
+-    if (s->le_link.up || !s->radio_open) {
++    if (!s->radio_open) {
+         return;
+     }
+     for (side = 0; side < BTSS_SIDES; side++) {
+@@ -98,8 +147,9 @@ static void le_check(void *opaque)
+         BesBtssHost *target = &s->host[side ^ 1];
+         BesBtssLeInitiator *init = &h->initiating;
+         const uint8_t *local = (init->own_type & 1) ? h->le_random : h->bdaddr;
++        BesBtssLeLink *link = le_free_slot(s);
+ 
+-        if (!init->pending) {
++        if (!init->pending || !link) {
+             continue;
+         }
+         for (i = 0; i < BTSS_ADV_SETS; i++) {
+@@ -126,24 +176,28 @@ static void le_check(void *opaque)
+                 !accept_contains(target, init->own_type & 1, local)) {
+                 continue;
+             }
+-            s->le_link = (BesBtssLeLink) {
+-                .up = true, .central = side, .handle = LE_HANDLE,
++            if (le_pair_exists(s, side, local, remote)) {
++                continue;
++            }
++            *link = (BesBtssLeLink) {
++                .up = true, .central = side,
++                .handle = LE_HANDLE_BASE + (link - s->le_link),
+                 .interval = init->interval, .latency = init->latency,
+                 .timeout = init->timeout,
+             };
+-            s->le_link.addr_type[side] = init->own_type & 1;
+-            s->le_link.addr_type[side ^ 1] = remote_type;
+-            memcpy(s->le_link.addr[side], local, 6);
+-            memcpy(s->le_link.addr[side ^ 1], remote, 6);
++            link->addr_type[side] = init->own_type & 1;
++            link->addr_type[side ^ 1] = remote_type;
++            memcpy(link->addr[side], local, 6);
++            memcpy(link->addr[side ^ 1], remote, 6);
+             init->pending = false;
+             a->enabled = false;    /* Only the set that accepted CONNECT_IND. */
+-            le_complete(s, side, 0);
+-            le_complete(s, side ^ 1, 0);
++            le_complete(s, side, link, 0);
++            le_complete(s, side ^ 1, link, 0);
+             if (a->handle != BTSS_ADV_LEGACY) {
+-                stw_le_p(terminated + 3, LE_HANDLE);
++                stw_le_p(terminated + 3, link->handle);
+                 btss_le_event(s, side ^ 1, terminated, sizeof(terminated));
+             }
+-            return;
++            break;  /* this side's initiator is consumed; check the other */
+         }
+     }
+ }
+@@ -181,10 +235,6 @@ static void le_create(BesBtssState *s, int side, uint16_t opcode,
+         btss_cmd_status(s, side, opcode, COMMAND_DISALLOWED);
+         return;
+     }
+-    if (s->le_link.up) {
+-        btss_cmd_status(s, side, opcode, CONNECTION_EXISTS);
+-        return;
+-    }
+     if (opcode == 0x200d) {
+         if (plen != 25) {
+             goto invalid;
+@@ -232,6 +282,17 @@ static void le_create(BesBtssState *s, int side, uint16_t opcode,
+     init.interval = lduw_le_p(block + 4);
+     init.latency = lduw_le_p(block + 8);
+     init.timeout = lduw_le_p(block + 10);
++    if (!init.filter_policy &&
++        le_pair_exists(s, side,
++                       (init.own_type & 1) ? h->le_random : h->bdaddr,
++                       init.peer)) {
++        btss_cmd_status(s, side, opcode, CONNECTION_EXISTS);
++        return;
++    }
++    if (!le_free_slot(s)) {
++        btss_cmd_status(s, side, opcode, CONNECTION_EXISTS);
++        return;
++    }
+     h->initiating = init;
+     btss_cmd_status(s, side, opcode, 0);
+     btss_le_changed(s);
+@@ -248,15 +309,16 @@ static void le_cancel(BesBtssState *s, int side, unsigned plen)
+     btss_cmd_complete(s, side, 0x200e, &status, 1);
+     if (!status) {
+         s->host[side].initiating.pending = false;
+-        le_complete(s, side, UNKNOWN_CONN);
++        le_complete(s, side, &(BesBtssLeLink) { 0 }, UNKNOWN_CONN);
+     }
+ }
+ 
+-static void le_disconnect_event(BesBtssState *s, int side, uint8_t reason)
++static void le_disconnect_event(BesBtssState *s, int side,
++                                BesBtssLeLink *link, uint8_t reason)
+ {
+     uint8_t p[4] = { 0, 0, 0, reason };
+ 
+-    stw_le_p(p + 1, s->le_link.handle);
++    stw_le_p(p + 1, link->handle);
+     btss_event(s, side, 0x05, p, sizeof(p));
+ }
+ 
+@@ -264,13 +326,15 @@ static void le_update(BesBtssState *s, int side, const uint8_t *p, unsigned plen
+ {
+     uint8_t block[16] = { 4, 0, 4, 0 };
+     uint8_t ev[10] = { 0x03, 0 };
++    BesBtssLeLink *link;
+     unsigned i;
+ 
+     if (plen != 14) {
+         btss_cmd_status(s, side, 0x2013, INVALID_PARAMS);
+         return;
+     }
+-    if (!btss_le_handle(s, lduw_le_p(p))) {
++    link = le_by_handle(s, lduw_le_p(p));
++    if (!link) {
+         btss_cmd_status(s, side, 0x2013, UNKNOWN_CONN);
+         return;
+     }
+@@ -280,13 +344,13 @@ static void le_update(BesBtssState *s, int side, const uint8_t *p, unsigned plen
+         return;
+     }
+     btss_cmd_status(s, side, 0x2013, 0);
+-    s->le_link.interval = lduw_le_p(p + 2);
+-    s->le_link.latency = lduw_le_p(p + 6);
+-    s->le_link.timeout = lduw_le_p(p + 8);
+-    stw_le_p(ev + 2, s->le_link.handle);
+-    stw_le_p(ev + 4, s->le_link.interval);
+-    stw_le_p(ev + 6, s->le_link.latency);
+-    stw_le_p(ev + 8, s->le_link.timeout);
++    link->interval = lduw_le_p(p + 2);
++    link->latency = lduw_le_p(p + 6);
++    link->timeout = lduw_le_p(p + 8);
++    stw_le_p(ev + 2, link->handle);
++    stw_le_p(ev + 4, link->interval);
++    stw_le_p(ev + 6, link->latency);
++    stw_le_p(ev + 8, link->timeout);
+     for (i = 0; i < BTSS_SIDES; i++) {
+         btss_le_event(s, i, ev, sizeof(ev));
+     }
+@@ -339,10 +403,103 @@ done:
+     btss_cmd_complete(s, side, opcode, &status, 1);
+ }
+ 
++/*
++ * LE encryption flag model (Vol 4 Part E 7.8.24-7.8.26, 7.7.8,
++ * 7.7.65.5).  Only the HCI procedure is modelled: the central's
++ * LE Start Encryption raises an LE Long Term Key Request on the
++ * peripheral side carrying Rand/EDIV; the peripheral host's LTK
++ * Request Reply (or Negative Reply) resolves it into an Encryption
++ * Change event on both sides.  No LL encryption is performed and
++ * ACL payloads cross the virtual air in plaintext either way, so a
++ * host gating ATT access on Encryption_Enabled works, but nothing
++ * here proves on-air encryption.  The LTK the peripheral replies
++ * with is compared against the central's: a mismatch fails the
++ * procedure with PIN or Key Missing (inference: a real LL would
++ * fail the MIC check on START_ENC_RSP; the exact status a given
++ * stack expects is not verified against the band firmware).
++ */
++static void le_encrypt_change(BesBtssState *s, BesBtssLeLink *link,
++                              uint8_t status)
++{
++    uint8_t ev[4] = { status, 0, 0, status ? 0 : 1 };
++    unsigned i;
++
++    stw_le_p(ev + 1, link->handle);
++    link->encrypted = !status;
++    link->encrypt_pending = false;
++    for (i = 0; i < BTSS_SIDES; i++) {
++        btss_event(s, i, EVT_ENCRYPT_CHANGE, ev, sizeof(ev));
++    }
++}
++
++static void le_start_encryption(BesBtssState *s, int side,
++                                const uint8_t *p, unsigned plen)
++{
++    BesBtssLeLink *link;
++    uint8_t ev[13] = { LE_SUBEVENT_LTK_REQUEST };
++
++    if (plen != 28) {
++        btss_cmd_status(s, side, 0x2019, INVALID_PARAMS);
++        return;
++    }
++    link = le_by_handle(s, lduw_le_p(p));
++    if (!link) {
++        btss_cmd_status(s, side, 0x2019, UNKNOWN_CONN);
++        return;
++    }
++    /* Only the central starts LE encryption; a peripheral asks via
++     * an SMP Security Request at the host layer instead. */
++    if (link->central != side || link->encrypt_pending) {
++        btss_cmd_status(s, side, 0x2019, COMMAND_DISALLOWED);
++        return;
++    }
++    btss_cmd_status(s, side, 0x2019, 0);
++    memcpy(link->enc_rand, p + 2, 8);
++    link->enc_ediv = lduw_le_p(p + 10);
++    memcpy(link->enc_ltk, p + 12, 16);
++    link->encrypt_pending = true;
++    stw_le_p(ev + 1, link->handle);
++    memcpy(ev + 3, link->enc_rand, 8);
++    stw_le_p(ev + 11, link->enc_ediv);
++    btss_le_event(s, side ^ 1, ev, sizeof(ev));
++}
++
++static void le_ltk_reply(BesBtssState *s, int side, uint16_t opcode,
++                         const uint8_t *p, unsigned plen)
++{
++    BesBtssLeLink *link;
++    uint8_t rp[3] = { 0 };
++    bool match;
++
++    if (plen != (opcode == 0x201a ? 18u : 2u)) {
++        rp[0] = INVALID_PARAMS;
++        btss_cmd_complete(s, side, opcode, rp, sizeof(rp));
++        return;
++    }
++    link = le_by_handle(s, lduw_le_p(p));
++    stw_le_p(rp + 1, lduw_le_p(p));
++    if (!link) {
++        rp[0] = UNKNOWN_CONN;
++        btss_cmd_complete(s, side, opcode, rp, sizeof(rp));
++        return;
++    }
++    /* The reply is only meaningful from the peripheral host while an
++     * LTK Request is outstanding on this link. */
++    if (link->central == side || !link->encrypt_pending) {
++        rp[0] = COMMAND_DISALLOWED;
++        btss_cmd_complete(s, side, opcode, rp, sizeof(rp));
++        return;
++    }
++    btss_cmd_complete(s, side, opcode, rp, sizeof(rp));
++    match = opcode == 0x201a && !memcmp(p + 2, link->enc_ltk, 16);
++    le_encrypt_change(s, link, match ? 0 : PIN_OR_KEY_MISSING);
++}
++
+ bool btss_le_command(BesBtssState *s, int side, uint16_t opcode,
+                      const uint8_t *p, unsigned plen)
+ {
+     BesBtssHost *h = &s->host[side];
++    BesBtssLeLink *link;
+     uint8_t status = 0, ev[12] = { 0 };
+     bool valid;
+ 
+@@ -372,28 +529,33 @@ bool btss_le_command(BesBtssState *s, int side, uint16_t opcode,
+         le_update(s, side, p, plen);
+         return true;
+     case 0x2016:                    /* LE Read Remote Features */
+-        valid = plen == 2 && btss_le_handle(s, lduw_le_p(p));
++        link = plen == 2 ? le_by_handle(s, lduw_le_p(p)) : NULL;
++        valid = link != NULL;
+         btss_cmd_status(s, side, opcode,
+                         plen != 2 ? INVALID_PARAMS : valid ? 0 : UNKNOWN_CONN);
+         if (valid) {
+             ev[0] = 0x04;
+-            stw_le_p(ev + 2, s->le_link.handle);
+-            /* The implemented LE 1M unencrypted ACL has no optional LL features. */
++            stw_le_p(ev + 2, link->handle);
++            /* LE Encryption (flag model above); no other optional LL
++             * features on the implemented LE 1M ACL. */
++            ev[4] = 0x01;
+             btss_le_event(s, side, ev, sizeof(ev));
+         }
+         return true;
+     case 0x041d:                    /* Universal Read Remote Version */
+-        if (plen != 2 || !btss_le_handle(s, lduw_le_p(p))) {
++        link = plen == 2 ? le_by_handle(s, lduw_le_p(p)) : NULL;
++        if (!link) {
+             return false;          /* Classic implementation handles the rest. */
+         }
+         btss_cmd_status(s, side, opcode, 0);
+         ev[3] = 0x0b;
+-        stw_le_p(ev + 1, s->le_link.handle);
++        stw_le_p(ev + 1, link->handle);
+         stw_le_p(ev + 4, 0x02b0);
+         btss_event(s, side, 0x0c, ev, 8);
+         return true;
+     case 0x0406:
+-        if (plen != 3 || !btss_le_handle(s, lduw_le_p(p))) {
++        link = plen == 3 ? le_by_handle(s, lduw_le_p(p)) : NULL;
++        if (!link) {
+             return false;
+         }
+         /* HCI Disconnect accepts the listed reason codes, not any octet. */
+@@ -401,12 +563,18 @@ bool btss_le_command(BesBtssState *s, int side, uint16_t opcode,
+                 p[2] == 0x15 || p[2] == 0x1a || p[2] == 0x29 || p[2] == 0x3b;
+         btss_cmd_status(s, side, opcode, valid ? 0 : INVALID_PARAMS);
+         if (valid) {
+-            le_disconnect_event(s, side, LOCAL_HOST_TERM);
+-            le_disconnect_event(s, side ^ 1, p[2]);
+-            memset(&s->le_link, 0, sizeof(s->le_link));
++            le_disconnect_event(s, side, link, LOCAL_HOST_TERM);
++            le_disconnect_event(s, side ^ 1, link, p[2]);
++            memset(link, 0, sizeof(*link));
+         }
+         return true;
+-    case 0x2019:                    /* LE Start Encryption: no LL encryption model */
++    case 0x2019:                    /* LE Start Encryption (flag model) */
++        le_start_encryption(s, side, p, plen);
++        return true;
++    case 0x201a:                    /* LE LTK Request Reply */
++    case 0x201b:                    /* LE LTK Request Negative Reply */
++        le_ltk_reply(s, side, opcode, p, plen);
++        return true;
+     case 0x2032:                    /* LE Set PHY: only 1M is modelled */
+         btss_cmd_status(s, side, opcode, UNSUPPORTED_FEATURE);
+         return true;
+@@ -418,11 +586,17 @@ bool btss_le_command(BesBtssState *s, int side, uint16_t opcode,
+ void btss_le_host_reset(BesBtssState *s, int side)
+ {
+     BesBtssHost *h = &s->host[side];
++    unsigned i;
+ 
+     h->initiating.pending = false;
+-    if (s->le_link.up) {
+-        le_disconnect_event(s, side ^ 1, CONNECTION_TIMEOUT);
+-        memset(&s->le_link, 0, sizeof(s->le_link));
++    /* Every LE link has this controller as one end: reset drops them all
++     * and the other host is told per link. */
++    for (i = 0; i < ARRAY_SIZE(s->le_link); i++) {
++        if (s->le_link[i].up) {
++            le_disconnect_event(s, side ^ 1, &s->le_link[i],
++                                CONNECTION_TIMEOUT);
++            memset(&s->le_link[i], 0, sizeof(s->le_link[i]));
++        }
+     }
+     h->event_mask = UINT64_C(0x00001fffffffffff);
+     h->le_event_mask = 0x1f;
+diff --git a/hw/misc/bes_cmu.c b/hw/misc/bes_cmu.c
+index b8a58fa..96f2921 100644
+--- a/hw/misc/bes_cmu.c
++++ b/hw/misc/bes_cmu.c
+@@ -39,6 +39,22 @@
+  * IND and raises MCU2BT_DATA_INTR when it has taken the data, and drives
+  * BT2MCU_DATA_INTR while it has data published for the MCU.
+  *
++ * MCU2SENS IPC notify (best1502x AP <-> sensor, rptun doorbell):
++ * the same register pair exists in MCU_CMU at 0x128/0x12C (AP side)
++ * and in SENS_CMU at 0x98/0x9C (sensor side, a second bes.cmu
++ * instance with ipc-offset=0x98); both cores can write both CMUs.
++ * Bit layout, from the mirrored firmware helpers (AP 0x0c640e37..
++ * and sensor 0x060e7cf1.., identical bit patterns), channel ch:
++ *    0+ch  tx-done ack (clear)      4+ch  ind (set = notify peer)
++ *    8+ch  rx mask                  12+ch tx mask
++ *   24+ch  rx pending (masked)      28+ch tx done (masked)
++ * Open clears done+ind and sets both masks; send sets ind; the
++ * receiver's rx-done clears the sender's ind (in the sender's CMU)
++ * and re-sets its own rx mask; the rx handler masks with clear
++ * 8+ch, the tx handler acks with clear 0+ch.  Raw-status bits
++ * 16+ch/20+ch are inferred from the 4-bit group pattern (the
++ * firmware status helper only tests 24+ch/28+ch).
++ *
+  * Everything else: plain RW storage (RAM semantics).
+  *
+  * This code is licensed under the GPL version 2 or later.
+@@ -149,12 +165,18 @@ static void cmu_isirq_write(BesCmuState *s, bool set, uint32_t value)
+     if (set) {
+         newly = value & ~s->isirq_ind & (ISIRQ_IND(0) | ISIRQ_IND(1));
+         s->isirq_ind |= value & (ISIRQ_IND(0) | ISIRQ_IND(1));
++        uint32_t newly_unmasked = value & ~s->isirq_mask &
++                                  (ISIRQ_B2M_MSK(0) | ISIRQ_B2M_MSK(1));
++
+         s->isirq_mask |= value & (0xFu << 13);
+         cmu_isirq_update(s);
+         for (ch = 0; ch < 2; ch++) {
+             if (newly & ISIRQ_IND(ch)) {
+                 qemu_irq_pulse(s->bt_doorbell[ch]);
+             }
++            if (newly_unmasked & ISIRQ_B2M_MSK(ch)) {
++                qemu_irq_pulse(s->bt_rx_unmask[ch]);
++            }
+         }
+     } else {
+         for (ch = 0; ch < 2; ch++) {
+@@ -169,6 +191,110 @@ static void cmu_isirq_write(BesCmuState *s, bool set, uint32_t value)
+ }
+ #define CMU_OFF_MEMSC_STATUS  0xD0
+ 
++static const BesSetClrPair *cmu_find_pair(hwaddr offset, bool *is_set);
++
++/* ---- MCU2SENS IPC notify pair ---- */
++
++static uint32_t *cmu_ipc_state(BesCmuState *s)
++{
++    bool is_set;
++    const BesSetClrPair *p = cmu_find_pair(s->ipc_offset, &is_set);
++
++    return p ? &s->setclr_state[p->state_idx] : NULL;
++}
++
++static void cmu_ipc_update(BesCmuState *s)
++{
++    uint32_t *st = cmu_ipc_state(s);
++    int ch;
++
++    if (!st) {
++        return;
++    }
++    for (ch = 0; ch < 2; ch++) {
++        /* drive only on change: ipc_ind feeds the peer CMU, whose
++         * update would otherwise recurse back into this one */
++        int ind = (*st >> (4 + ch)) & 1;
++        int rx = s->ipc_rx_raw[ch] && (*st & (1u << (8 + ch)));
++        int tx = s->ipc_tx_raw[ch] && (*st & (1u << (12 + ch)));
++
++        if (ind != s->ipc_ind_level[ch]) {
++            s->ipc_ind_level[ch] = ind;
++            qemu_set_irq(s->ipc_ind[ch], ind);
++            qemu_set_irq(s->ipc_ind_mirror[ch], ind);
++        }
++        if (rx != s->ipc_irq_level[ch]) {
++            s->ipc_irq_level[ch] = rx;
++            qemu_set_irq(s->ipc_irq[ch], rx);
++        }
++        if (tx != s->ipc_irq_level[2 + ch]) {
++            s->ipc_irq_level[2 + ch] = tx;
++            qemu_set_irq(s->ipc_irq[2 + ch], tx);
++        }
++    }
++}
++
++static uint32_t cmu_ipc_value(BesCmuState *s)
++{
++    uint32_t *st = cmu_ipc_state(s);
++    uint32_t v = st ? *st & 0xFFFFu : 0;
++    int ch;
++
++    for (ch = 0; ch < 2; ch++) {
++        if (s->ipc_rx_raw[ch]) {
++            v |= 1u << (16 + ch);
++            if (st && (*st & (1u << (8 + ch)))) {
++                v |= 1u << (24 + ch);
++            }
++        }
++        if (s->ipc_tx_raw[ch]) {
++            v |= 1u << (20 + ch);
++            if (st && (*st & (1u << (12 + ch)))) {
++                v |= 1u << (28 + ch);
++            }
++        }
++    }
++    return v;
++}
++
++/* peer ind level in: our rx pending follows it */
++static void cmu_ipc_peer_ind(void *opaque, int ch, int level)
++{
++    BesCmuState *s = BES_CMU(opaque);
++
++    if (s->ipc_rx_raw[ch] == !!level) {
++        return;
++    }
++    s->ipc_rx_raw[ch] = level;
++    cmu_ipc_update(s);
++}
++
++static void cmu_ipc_write(BesCmuState *s, bool set, uint32_t value)
++{
++    uint32_t *st = cmu_ipc_state(s);
++    int ch;
++
++    if (!st) {
++        return;
++    }
++    if (set) {
++        *st |= value & 0xFFFFu;
++    } else {
++        for (ch = 0; ch < 2; ch++) {
++            /* ind 1->0: the peer consumed our notify (or open
++             * cleared a stale one): tx done pending */
++            if ((value & (1u << (4 + ch))) && (*st & (1u << (4 + ch)))) {
++                s->ipc_tx_raw[ch] = true;
++            }
++            if (value & (1u << ch)) {
++                s->ipc_tx_raw[ch] = false;
++            }
++        }
++        *st &= ~value;
++    }
++    cmu_ipc_update(s);
++}
++
+ static bool cmu_is_pulse(hwaddr offset)
+ {
+     return offset == 0x28 || offset == 0x2C || offset == 0x30 ||
+@@ -229,6 +355,9 @@ static uint64_t bes_cmu_read(void *opaque, hwaddr offset, unsigned size)
+         if (offset == CMU_OFF_ISIRQ_SET || offset == CMU_OFF_ISIRQ_CLR) {
+             v = (v & ~ISIRQ_MANAGED) | cmu_isirq_value(s);
+         }
++        if (offset == s->ipc_offset || offset == s->ipc_offset + 4) {
++            v = cmu_ipc_value(s);
++        }
+     } else if (idx < ARRAY_SIZE(s->regs)) {
+         v = s->regs[idx];
+     }
+@@ -256,6 +385,10 @@ static void bes_cmu_write(void *opaque, hwaddr offset, uint64_t value,
+         return;   /* pulse: consume, no state */
+     }
+     if ((p = cmu_find_pair(offset, &is_set))) {
++        if (offset == s->ipc_offset || offset == s->ipc_offset + 4) {
++            cmu_ipc_write(s, is_set, value);
++            return;
++        }
+         if (is_set) {
+             s->setclr_state[p->state_idx] |= value & ~ISIRQ_MANAGED_IF(offset);
+         } else {
+@@ -291,6 +424,11 @@ static void bes_cmu_reset(DeviceState *dev)
+     s->isirq_ind = 0;
+     s->isirq_mask = 0;
+     s->isirq_raw = 0;
++    s->ipc_rx_raw[0] = s->ipc_rx_raw[1] = false;
++    s->ipc_tx_raw[0] = s->ipc_tx_raw[1] = false;
++    memset(s->ipc_ind_level, 0, sizeof(s->ipc_ind_level));
++    memset(s->ipc_irq_level, 0, sizeof(s->ipc_irq_level));
++    cmu_ipc_update(s);
+ 
+     /* cold boot: all RAM banks powered, MEMSC[i] reads 1
+      * (hal_memsc.c:31-38 hal_memsc_lock waits for non-zero;
+@@ -309,16 +447,26 @@ static void bes_cmu_realize(DeviceState *dev, Error **errp)
+     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
+     qdev_init_gpio_out_named(dev, s->intersys_irq, "intersys-irq", 4);
+     qdev_init_gpio_out_named(dev, s->bt_doorbell, "bt-doorbell", 2);
++    qdev_init_gpio_out_named(dev, s->bt_rx_unmask, "bt-rx-unmask", 2);
+     qdev_init_gpio_in_named(dev, cmu_bt_ind_ack, "bt-ind-ack", 2);
+     qdev_init_gpio_in_named(dev, cmu_bt2mcu, "bt2mcu", 2);
++    qdev_init_gpio_out_named(dev, s->ipc_irq, "ipc-irq", 4);
++    qdev_init_gpio_out_named(dev, s->ipc_ind, "ipc-ind", 2);
++    qdev_init_gpio_out_named(dev, s->ipc_ind_mirror, "ipc-ind-mirror", 2);
++    qdev_init_gpio_in_named(dev, cmu_ipc_peer_ind, "ipc-peer-ind", 2);
+ }
+ 
++static const Property bes_cmu_props[] = {
++    DEFINE_PROP_UINT32("ipc-offset", BesCmuState, ipc_offset, 0x128),
++};
++
+ static void bes_cmu_class_init(ObjectClass *klass, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(klass);
+ 
+     dc->realize = bes_cmu_realize;
+     device_class_set_legacy_reset(dc, bes_cmu_reset);
++    device_class_set_props(dc, bes_cmu_props);
+ }
+ 
+ static const TypeInfo bes_cmu_info = {
+diff --git a/hw/misc/bes_dma.c b/hw/misc/bes_dma.c
+index 4344e8f..0e0c45e 100644
+--- a/hw/misc/bes_dma.c
++++ b/hw/misc/bes_dma.c
+@@ -83,12 +83,39 @@ static uint8_t bes_dma_err_mask(BesDmaState *s)
+     return m;
+ }
+ 
++static void bes_dma_irq_timer(void *opaque)
++{
++    BesDmaState *s = opaque;
++    uint8_t st = (s->tc_raw & bes_dma_tc_mask(s)) |
++                 (s->err_raw & bes_dma_err_mask(s));
++
++    s->irq_level = st != 0;
++    qemu_set_irq(s->irq, s->irq_level);
++}
++
+ static void bes_dma_update_irq(BesDmaState *s)
+ {
+     uint8_t st = (s->tc_raw & bes_dma_tc_mask(s)) |
+                  (s->err_raw & bes_dma_err_mask(s));
+ 
+-    qemu_set_irq(s->irq, st != 0);
++    if (st && s->irq_delay_ns && !s->irq_level) {
++        /* Real transfers take time; completing synchronously inside
++         * the enabling MMIO write lets the IRQ handler free the
++         * channel before the starter returns (sensor SPI-DMA
++         * asserts in hal_dma_sg_2d_start on a stale channel byte).
++         * Defer only the IRQ line, data movement stays synchronous. */
++        if (!timer_pending(s->irq_timer)) {
++            timer_mod(s->irq_timer,
++                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                      s->irq_delay_ns);
++        }
++        return;
++    }
++    if (!st) {
++        timer_del(s->irq_timer);
++    }
++    s->irq_level = st != 0;
++    qemu_set_irq(s->irq, s->irq_level);
+ }
+ 
+ static bool bes_dma_chan_ready(BesDmaState *s, BesDmaChan *ch)
+@@ -444,6 +471,10 @@ static void bes_dma_reset(DeviceState *dev)
+     s->soft_req = 0;
+     s->running = false;
+     s->rerun = false;
++    s->irq_level = false;
++    if (s->irq_timer) {
++        timer_del(s->irq_timer);
++    }
+     memset(s->chan, 0, sizeof(s->chan));
+ }
+ 
+@@ -469,11 +500,13 @@ static void bes_dma_init(Object *obj)
+     sysbus_init_irq(sbd, &s->irq);
+     qdev_init_gpio_in_named(DEVICE(obj), bes_dma_set_req, "dma-req",
+                             BES_DMA_REQ_LINES);
++    s->irq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bes_dma_irq_timer, s);
+ }
+ 
+ static const Property bes_dma_props[] = {
+     DEFINE_PROP_LINK("downstream", BesDmaState, downstream,
+                      TYPE_MEMORY_REGION, MemoryRegion *),
++    DEFINE_PROP_UINT32("irq-delay-ns", BesDmaState, irq_delay_ns, 0),
+ };
+ 
+ static void bes_dma_class_init(ObjectClass *klass, const void *data)
+diff --git a/hw/misc/bes_flash.c b/hw/misc/bes_flash.c
+index 393c258..aa8f83d 100644
+--- a/hw/misc/bes_flash.c
++++ b/hw/misc/bes_flash.c
+@@ -709,6 +709,21 @@ static uint32_t bes_nand_rows(BesFlashState *s)
+     return s->nand_blocks * s->nand_ppb;
+ }
+ 
++/*
++ * Cache column addressing: on the best1502x DS35 (m67, inferred from
++ * the firmware driver) the second plane's page cache sits at column
++ * 0x1000, so reads/programs of plane-1 pages (row bit 6 set) use
++ * column 0x1000 + offset-in-page.  The backing store keeps one page
++ * per row, so strip the plane bit before indexing the cache.
++ */
++static uint32_t bes_nand_cache_col(BesFlashState *s, uint32_t col)
++{
++    if (bes_nand_phys_page(s) <= 0x1000) {
++        col &= ~0x1000u;
++    }
++    return col;
++}
++
+ static bool bes_nand_io(BesFlashState *s, uint32_t row, uint8_t *buf,
+                         uint32_t len, bool write)
+ {
+@@ -830,7 +845,7 @@ static void bes_nand_exec(BesFlashState *s, uint8_t cmd, uint32_t addr,
+     case NAND_CMD_READ_CACHE_X4:
+     case NAND_CMD_READ_CACHE_DIO:
+     case NAND_CMD_READ_CACHE_QIO: {
+-        uint32_t col = addr & 0xFFFF;
++        uint32_t col = bes_nand_cache_col(s, addr & 0xFFFF);
+ 
+         if (rx_len) {
+             bes_flash_rx_fill_pad(s, s->nand_cache + MIN(col, phys),
+@@ -848,7 +863,7 @@ static void bes_nand_exec(BesFlashState *s, uint8_t cmd, uint32_t addr,
+             /* plain load resets the cache; random load keeps it */
+             memset(s->nand_cache, 0xFF, phys);
+         }
+-        s->nand_load_col = addr & 0xFFFF;
++        s->nand_load_col = bes_nand_cache_col(s, addr & 0xFFFF);
+         s->nand_load_left = tx_len;
+         s->nand_load_active = tx_len != 0;
+         n = MIN(s->tx_cnt, tx_len);
+@@ -1097,7 +1112,7 @@ static uint64_t bes_flash_window_read(void *opaque, hwaddr offset,
+     unsigned n;
+ 
+     for (n = 0; n < size; n++) {
+-        uint32_t col = offset + n;
++        uint32_t col = bes_nand_cache_col(s, offset + n);
+ 
+         v |= (uint64_t)(col < phys ? s->nand_cache[col] : 0xFF) << (n * 8);
+     }
+diff --git a/hw/misc/bes_image.c b/hw/misc/bes_image.c
+index 2436626..305a9a0 100644
+--- a/hw/misc/bes_image.c
++++ b/hw/misc/bes_image.c
+@@ -35,6 +35,8 @@
+ #define BES_HDR_MAGIC_BOOT_STRUCT 0xBE57EC1Cu
+ #define BES_HDR_VERSION  0x00050000u
+ #define BES_HDR_VERSION_SIGNED 0x00050001u
++/* older images (best1502x, Band 8 Pro v1.6.113): same layout, ver 4.0 */
++#define BES_HDR_VERSION_OLD 0x00040000u
+ 
+ #define BES_OFF_BOOTINFO_PTR  0x0C
+ /* 以下相对 mapped 入口指针所在偏移 */
+@@ -121,7 +123,8 @@ bool bes_image_load(BesImage *img, const char *path, Error **errp)
+     uint32_t magic = bes_ldl(img->data);
+     uint32_t version = bes_ldl(img->data + 0x04);
+     if ((magic != BES_HDR_MAGIC && magic != BES_HDR_MAGIC_BOOT_STRUCT) ||
+-        (version != BES_HDR_VERSION && version != BES_HDR_VERSION_SIGNED)) {
++        (version != BES_HDR_VERSION && version != BES_HDR_VERSION_SIGNED &&
++         version != BES_HDR_VERSION_OLD)) {
+         error_setg(errp, "%s: not a BES image (magic=0x%08x ver=0x%08x)",
+                    path, magic, version);
+         goto fail;
+@@ -172,7 +175,9 @@ bool bes_image_load(BesImage *img, const char *path, Error **errp)
+     img->xip_base = (mapped_ptr & ~1u) - (stub + 4);
+     img->entry = img->xip_base + stub;
+ 
+-    /* last 4 bytes = NC-alias mapped base, used to locate boot info */
++    /* last 4 bytes = mapped base (NC alias; cached alias on older
++     * best1502x images, whose boot info pointer is a cached address),
++     * used to locate boot info */
+     uint32_t mapped_nc = bes_ldl(img->data + img->size - 4);
+     if (boot_info_ptr < mapped_nc) {
+         error_setg(errp, "%s: bad boot info pointer", path);
+@@ -191,8 +196,9 @@ bool bes_image_load(BesImage *img, const char *path, Error **errp)
+     img->nc_base = img->flash_nc_base + img->ota_code_offset;
+     img->has_boot_cfg = true;
+ 
+-    /* consistency check (same as the IDA loader) */
+-    if (img->nc_base != mapped_nc) {
++    /* consistency check (same as the IDA loader); older images carry
++     * the cached base in the footer instead of the NC base */
++    if (img->nc_base != mapped_nc && img->cached_base != mapped_nc) {
+         error_setg(errp, "%s: NC base mismatch (parsed 0x%08x != footer 0x%08x)",
+                    path, img->nc_base, mapped_nc);
+         goto fail;
+@@ -207,7 +213,7 @@ bool bes_image_load(BesImage *img, const char *path, Error **errp)
+     img->bss_end    = bes_ldl(img->data + mapped_off + BES_OFF_BSS_END);
+ 
+     if (!(img->msplim < img->msp &&
+-          img->data_start < img->data_end &&
++          img->data_start <= img->data_end &&  /* .data 可为空（m67） */
+           img->data_end == img->bss_start &&
+           img->bss_start <= img->bss_end)) {   /* bss 可为空（==） */
+         error_setg(errp, "%s: RAM layout validation failed", path);
+diff --git a/hw/misc/bes_pmu.c b/hw/misc/bes_pmu.c
+index 2205805..fc5be2c 100644
+--- a/hw/misc/bes_pmu.c
++++ b/hw/misc/bes_pmu.c
+@@ -242,6 +242,11 @@ static void bes_pmu_exec(BesPmuState *s, uint32_t cmd)
+                  BES_PMU_SEQ_START) == BES_PMU_SEQ_START) {
+                 val |= BES_PMU_SEQ_DONE;
+             }
++        } else if (dev == 1 && page == 1 && off == 0x84) {
++            /* codec analog sequence status: m67 firmware sets bits
++             * 0-1 of 0x1181 then polls 0x1184 bit 2 (file 0x537e68);
++             * the sequence finishes instantly, like the PMU one */
++            val = s->regs[dev][page][off] | 0x4;
+         } else if (dev == BES_ISPI_DEV_PMU && page == 0 && off == 0x50) {
+             val = 0xFF;     /* every channel has a finished conversion */
+         } else if (dev == BES_ISPI_DEV_PMU && page == 0 && off == 0x5e) {
+@@ -264,8 +269,10 @@ static void bes_pmu_exec(BesPmuState *s, uint32_t cmd)
+     /* write command */
+     val = (cmd >> 2) & 0xFFFF;
+     trace_bes_ispi_write(dev, page, off, val);
+-    if (off == 0) {
+-        /* offset 0 write = page select (0xA000 | page << 4) */
++    if (off == 0 || (dev == 1 && off == 0x60)) {
++        /* page select (0xA000 | page << 4): offset 0 on most analog
++         * blocks, offset 0x60 on device 1 (codec analog, m67 firmware
++         * writes 0xA010 to 0x1060 before touching 0x11xx registers) */
+         if ((val & 0xFF0F) == 0xA000) {
+             s->cur_page[dev] = (val >> 4) & 0xF;
+             if (s->cur_page[dev] >= BES_ISPI_PAGES) {
+diff --git a/hw/misc/best1700_dsi.c b/hw/misc/best1700_dsi.c
+index 9b6c324..3e5b943 100644
+--- a/hw/misc/best1700_dsi.c
++++ b/hw/misc/best1700_dsi.c
+@@ -30,7 +30,10 @@
+  * until bits [12:8] (bytes waiting) are 0 with bit 19 (read done) set;
+  * each read of +0x10 returns the next byte in bits [7:0] and consumes it.
+  * The bytes are one pad byte, then the response packet: data identifier,
+- * two data bytes (short) or the word count (long), ECC, payload. With the
++ * two data bytes (short) or the word count (long), ECC, payload and, for
++ * a long packet, the two CRC bytes (m67 dsi_read 0c63d6fa requires the
++ * received count > 9 for a 3-byte ID read, i.e. pad+header+payload+CRC;
++ * it copies the payload without checking the CRC). With the
+  * "panel-id" property set, DCS 0x04 returns its three ID bytes (low byte
+  * first) and any other read returns zeros. Without it reads are not
+  * answered and the firmware times out (q63 reads the ID once at init).
+@@ -122,7 +125,7 @@ static void best1700_dsi_send(Best1700DsiState *s)
+ static void best1700_dsi_dcs_read(Best1700DsiState *s)
+ {
+     uint8_t cmd = s->regs[DSI_TX_HDR / 4] >> 8;
+-    unsigned n = MIN(MAX(s->max_ret, 1), sizeof(s->rx) - 5), i;
++    unsigned n = MIN(MAX(s->max_ret, 1), sizeof(s->rx) - 7), i;
+     uint8_t data[sizeof(s->rx)] = { 0 };
+ 
+     if (!s->panel_id) {
+@@ -162,6 +165,8 @@ static void best1700_dsi_dcs_read(Best1700DsiState *s)
+         for (i = 0; i < n; i++) {
+             s->rx[s->rx_len++] = data[i];
+         }
++        s->rx[s->rx_len++] = 0;         /* CRC16 footer (unchecked) */
++        s->rx[s->rx_len++] = 0;
+     }
+     s->rx_pos = 0;
+     s->flags |= DSI_IRQ_RX_DONE;
+diff --git a/hw/ssi/pl022.c b/hw/ssi/pl022.c
+index 715a2d2..e31e551 100644
+--- a/hw/ssi/pl022.c
++++ b/hw/ssi/pl022.c
+@@ -9,6 +9,7 @@
+ 
+ #include "qemu/osdep.h"
+ #include "hw/core/sysbus.h"
++#include "hw/core/qdev-properties.h"
+ #include "migration/vmstate.h"
+ #include "hw/core/irq.h"
+ #include "hw/ssi/pl022.h"
+@@ -97,7 +98,7 @@ static void pl022_xfer(PL022State *s)
+        cause the RX FIFO to overflow.  In practice much transmit-only code
+        falls into (a) because it flushes the RX FIFO to determine when
+        the transfer has completed.  */
+-    while (s->tx_fifo_len && s->rx_fifo_len < 8) {
++    while (s->tx_fifo_len && (s->rx_fifo_len < 8 || s->rx_overflow_drop)) {
+         DPRINTF("xfer\n");
+         val = s->tx_fifo[i];
+         if (s->cr1 & PL022_CR1_LBM) {
+@@ -105,11 +106,18 @@ static void pl022_xfer(PL022State *s)
+         } else {
+             val = ssi_transfer(s->ssi, val);
+         }
+-        s->rx_fifo[o] = val & s->bitmask;
++        if (s->rx_fifo_len < 8) {
++            s->rx_fifo[o] = val & s->bitmask;
++            o = (o + 1) & 7;
++            s->rx_fifo_len++;
++        } else {
++            /* rx-overflow-drop: real hardware keeps clocking TX and
++             * discards RX data (ROR); the BES sensor firmware's
++             * send-only path relies on BSY clearing this way. */
++            s->is |= PL022_INT_ROR;
++        }
+         i = (i + 1) & 7;
+-        o = (o + 1) & 7;
+         s->tx_fifo_len--;
+-        s->rx_fifo_len++;
+     }
+     s->rx_fifo_head = o;
+     pl022_update(s);
+@@ -292,10 +300,16 @@ static void pl022_realize(DeviceState *dev, Error **errp)
+     s->ssi = ssi_create_bus(dev, "ssi");
+ }
+ 
++static const Property pl022_properties[] = {
++    DEFINE_PROP_BOOL("rx-overflow-drop", PL022State, rx_overflow_drop,
++                     false),
++};
++
+ static void pl022_class_init(ObjectClass *klass, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(klass);
+ 
++    device_class_set_props(dc, pl022_properties);
+     device_class_set_legacy_reset(dc, pl022_reset);
+     dc->vmsd = &vmstate_pl022;
+     dc->realize = pl022_realize;
+diff --git a/include/hw/arm/bes_board.h b/include/hw/arm/bes_board.h
+index aef5408..9704820 100644
+--- a/include/hw/arm/bes_board.h
++++ b/include/hw/arm/bes_board.h
+@@ -45,6 +45,7 @@ typedef struct BesBoardI2C {
+     uint32_t part_no;           /* touch IC part number / Zinitix
+                                  * hardware id (0 = default) */
+     uint32_t fw_version;        /* Zinitix register version (0 = default) */
++    uint32_t chip_id;           /* Zinitix chip id (0 = model default) */
+ } BesBoardI2C;
+ 
+ /* how the firmware's soft gauge reads its VBAT -> charge table */
+@@ -168,6 +169,8 @@ struct BesMachineState {
+     char *tee_image;
+     char *sensor_image;
+     char *sensor_nor;
++    bool sensor_exec;   /* execute the sensor core (best1502x only) */
++    uint32_t sensor_release_delay_ms; /* inferred stub, see best1503.c */
+ 
+     const BesSoc *soc;
+     const BesBoard *board;
+diff --git a/include/hw/misc/bes_btss.h b/include/hw/misc/bes_btss.h
+index e9d212b..028fb1e 100644
+--- a/include/hw/misc/bes_btss.h
++++ b/include/hw/misc/bes_btss.h
+@@ -91,6 +91,16 @@ typedef struct BesBtssLeLink {
+     uint16_t interval;
+     uint16_t latency;
+     uint16_t timeout;
++    /* LE encryption is a flag only, like BR/EDR above: no LL AES-CCM
++     * is modelled and ACL payloads stay plaintext on the virtual air.
++     * These fields exist so hosts see the HCI procedure (Start
++     * Encryption / LTK Request / Encryption Change) and can gate ATT
++     * permissions on it; they are not evidence of real encryption. */
++    bool encrypted;
++    bool encrypt_pending;               /* LTK Request outstanding */
++    uint8_t enc_rand[8];                /* from LE Start Encryption */
++    uint16_t enc_ediv;
++    uint8_t enc_ltk[16];                /* central-supplied LTK/STK */
+ } BesBtssLeLink;
+ 
+ typedef struct BesBtssLeAccept {
+@@ -175,27 +185,43 @@ struct BesBtssState {
+     MemoryRegion *downstream;
+     AddressSpace as;
+     uint32_t shared_table;              /* mailbox pointer table (BT RAM) */
+-    uint32_t exch_base;                 /* BT exchange memory */
++    uint32_t exch_base;                 /* BT exchange memory (host 0) */
++    uint32_t exch_base2;                /* ... second band host (sensor) */
+     uint32_t exch_size;
+     bool rx_head_direct;                /* [8 * ch] = first descriptor */
++    bool boot_events;                   /* emit controller boot events
++                                         * when the host opens ch 0 RX */
++    bool boot_events_sent;
++    uint32_t boot_flag;                 /* BT RAM byte the core sets
++                                         * to 2 when booted (0 = none) */
+     uint8_t data_done_shift;            /* BT_CMU +0x54 done bit of ch 0 */
++    uint8_t data_done_shift2;           /* ... of the second band host */
+     uint16_t hci_revision;              /* controller firmware date */
+     int32_t hci_channel;                /* only channel with HCI; -1: any */
+ 
+-    qemu_irq ind_ack[BES_BTSS_CHANNELS];    /* BT took MCU2BT data */
+-    qemu_irq bt2mcu[BES_BTSS_CHANNELS];     /* BT2MCU data indication */
++    /* Two band-side hosts can share the one controller (best1502x:
++     * AP vendor commands + sensor HCI host).  Host 0 is the original
++     * single-host wiring; host 1 uses the *2 lines/properties. */
++    qemu_irq ind_ack[2][BES_BTSS_CHANNELS]; /* BT took MCU2BT data */
++    qemu_irq bt2mcu[2][BES_BTSS_CHANNELS];  /* BT2MCU data indication */
+ 
+-    BesBtssChan chan[BES_BTSS_CHANNELS];
++    BesBtssChan chan[2][BES_BTSS_CHANNELS];
++    int cur_host;                       /* host whose command is running */
++    int hci_host;                       /* host for unsolicited band events */
+     uint32_t latency_us;                /* controller response latency */
+     uint32_t reset_latency_us;          /* ... of HCI_Reset */
+     uint32_t reply_us;                  /* latency of what is queued now */
+     QEMUTimer *publish_timer;
+-    int hci_ch;                         /* channel the band's host uses */
++    int hci_ch[2];                      /* HCI channel per band host */
+ 
+     char *bdaddr_str[BTSS_SIDES];       /* "bdaddr", "peer-bdaddr" */
+     BesBtssHost host[BTSS_SIDES];
+     BesBtssLink link;
+-    BesBtssLeLink le_link;
++    /* Two LE links between the same pair of controllers, told apart by
++     * the identity (address) each side uses on the link: the peer can
++     * impersonate e.g. a phone (public address, central) and a camera
++     * (random address, peripheral) at once.  Handles are 2 and 3. */
++    BesBtssLeLink le_link[2];
+     QEMUTimer *le_timer;
+ 
+     CharFrontend radio;                 /* the peer's H4 transport */
+diff --git a/include/hw/misc/bes_cmu.h b/include/hw/misc/bes_cmu.h
+index a7a3eb2..1e8d80c 100644
+--- a/include/hw/misc/bes_cmu.h
++++ b/include/hw/misc/bes_cmu.h
+@@ -28,6 +28,18 @@ struct BesCmuState {
+      *   [2] rx0 -> NVIC 34   [3] rx1 -> NVIC 35 */
+     qemu_irq intersys_irq[4];
+     qemu_irq bt_doorbell[2];    /* MCU2BT_DATA_IND rising -> BT side */
++    qemu_irq bt_rx_unmask[2];   /* BT2MCU mask newly set -> BT side */
++    /* MCU2SENS-style IPC notify pair (see bes_cmu.c): set/clr at
++     * ipc_offset/ipc_offset+4 in this CMU; the peer core's CMU has
++     * the mirror pair at its own offset.  Two channels. */
++    uint32_t ipc_offset;        /* property: 0x128 MCU_CMU, 0x98 SENS_CMU */
++    bool ipc_rx_raw[2];         /* peer ind asserted */
++    bool ipc_tx_raw[2];         /* own ind cleared by the peer (rx done) */
++    int ipc_ind_level[2];       /* last driven levels (change detect) */
++    int ipc_irq_level[4];
++    qemu_irq ipc_irq[4];        /* rx0, rx1, tx0, tx1 (level, masked) */
++    qemu_irq ipc_ind[2];        /* own ind bits (level) -> peer CMU */
++    qemu_irq ipc_ind_mirror[2]; /* same levels, for board release logic */
+ };
+ 
+ #endif
+diff --git a/include/hw/misc/bes_dma.h b/include/hw/misc/bes_dma.h
+index 15e8da7..e110f5d 100644
+--- a/include/hw/misc/bes_dma.h
++++ b/include/hw/misc/bes_dma.h
+@@ -8,6 +8,7 @@
+ #define HW_MISC_BES_DMA_H
+ 
+ #include "hw/core/sysbus.h"
++#include "qemu/timer.h"
+ 
+ #define TYPE_BES_DMA "bes.dma"
+ OBJECT_DECLARE_SIMPLE_TYPE(BesDmaState, BES_DMA)
+@@ -41,6 +42,9 @@ struct BesDmaState {
+     BesDmaChan chan[BES_DMA_CHANNELS];
+     bool running;
+     bool rerun;
++    uint32_t irq_delay_ns;  /* defer IRQ assertion (0 = immediate) */
++    QEMUTimer *irq_timer;
++    bool irq_level;
+ };
+ 
+ #endif
+diff --git a/include/hw/ssi/pl022.h b/include/hw/ssi/pl022.h
+index afddc31..d4aa42b 100644
+--- a/include/hw/ssi/pl022.h
++++ b/include/hw/ssi/pl022.h
+@@ -48,6 +48,10 @@ struct PL022State {
+     uint16_t rx_fifo[8];
+     qemu_irq irq;
+     SSIBus *ssi;
++    /* BES best1502x sensor SPI: the firmware's send-only path
++     * (hal_spi_send_id) polls SR.BSY without draining RX, so RX
++     * overflow must drop received data instead of stalling TX. */
++    bool rx_overflow_drop;
+ };
+ 
+ #endif

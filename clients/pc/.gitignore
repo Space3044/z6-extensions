@@ -1,0 +1,12 @@
+# Authentication material supplied locally by the user, the locally
+# generated device id, and anything else binary: never committed.
+/local/
+*.bin
+
+# Logs may contain real coordinates (fake camera) or device names.
+*.log
+
+# Local packaging and Python caches.
+*.zip
+__pycache__/
+*.pyc
