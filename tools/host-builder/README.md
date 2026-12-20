@@ -105,7 +105,7 @@ resident 指纹不同，现行批次功能包会被相机以 `S=05` 拒绝，且
 | `release-manifest.json` / `loader-manifest.json` | 批次与宿主地址清单（后者含本机构建路径，故其校验值与发布版不同，内容其余部分一致） |
 | `OFL-Noto-CJK.txt` | 字库中 Noto 字形的 SIL OFL 1.1 许可证 |
 
-现行批次（未真机验证）为 `release-d5c35687`（`EG162080.BIN`
+现行批次为 `release-d5c35687`（`EG162080.BIN`
 34,815,510 字节，SHA-256
 `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`，
 resident `0xdab468f7`）。开机加载无固定延时：100 ms

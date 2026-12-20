@@ -47,7 +47,7 @@
 ## 现行批次：release-d5c35687
 
 `release-d5c35687`（2026-12-20，resident `0xdab468f7`）为现行
-批次，**未真机验证（untested）**，记录在 `release-d5c35687/`，
+批次，记录在 `release-d5c35687/`，
 批次说明见
 [`release-d5c35687/README.md`](release-d5c35687/README.md)。
 固件 `EG162080.BIN` 为 34,815,510 字节，SHA-256 为
@@ -136,7 +136,7 @@ REMOTE 开启期间维持原厂蓝牙认证放行，约定触发帧在源码中
 | `AGENTS.md` | 面向自动化工具的英文规则 | 文档，无需执行 |
 | `HISTORY.md` | 批次清单留档 | 文档，无需执行 |
 | `.gitignore` | 排除产物二进制与本地 loader 清单 | 由 git 读取 |
-| `release-d5c35687/README.md` | 现行批说明（未真机）：本批内容、开机路径与首测注意、`S=NN` 换算、回退与恢复 | 文档，无需执行 |
+| `release-d5c35687/README.md` | 现行批说明：本批内容、开机路径与首测注意、`S=NN` 换算、回退与恢复 | 文档，无需执行 |
 | `release-d5c35687/release-manifest.json` | 现行批清单：校验值、resident、字库参数 | 与本地构建的清单对照 |
 | `release-d5c35687/SHA256SUMS` | 现行批全部文件校验值 | `sha256sum -c` 或逐行对照（loader 清单一行除外） |
 | `release-d5c35687/OFL-Noto-CJK.txt` | 字库尾巴的 Noto OFL 许可证 | 文档，无需执行 |
