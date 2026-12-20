@@ -38,11 +38,12 @@ _af = bytearray(Path(os.environ.get(
 struct.pack_into("<I", _af, 8, t.MANIFEST["resident_id"])
 AF = bytes(_af)
 ZH = ["手动对焦距离显示", "AF-C 对焦框绿色", "AF-C 增强",
-      "3D 跟踪", "陷阱对焦", "自动拍摄"]
+      "3D 跟踪", "宽区域AF(L)侦测", "陷阱对焦", "自动拍摄"]
 EN = ["MF distance display", "Green AF-C points",
-      "AF-C enhancement", "3D tracking", "Trap focus",
+      "AF-C enhancement", "3D tracking", "Wide-area AF L detection",
+      "Trap focus",
       "Auto capture"]
-VALS = ["ON", "ON", "ON", "ON", "OFF", "OFF"]
+VALS = ["ON", "ON", "ON", "ON", "OFF", "OFF", "OFF"]
 # 子页逻辑顺序 (v7 用户决定, 字数降序推翻)
 TRAP_ZH = ["开关", "启动方式", "连拍张数"]  # v15 启动方式恢复两档
 AUTO_ZH = ["开关", "主体检测", "运动", "运动速度",
@@ -62,15 +63,15 @@ def boot(lang=26):
     cb0 = run.u32(run.u32(m.OWN_PAGE_OBJ + 0x10)) & ~1
     # 组计数: SOUND 组0 三行, AF 组4 六行+组5 三行+组6 八行
     assert [run.u32(state + host.GROUP_CNT_OFF + g * 4)
-            for g in range(8)] == [3, 0, 0, 0, 6, 3, 8, 0]
+            for g in range(8)] == [3, 0, 0, 0, 7, 3, 8, 0]
     return run, state, cb0
 
 
-def labels(run, n=6):
+def labels(run, n=7):
     return [run.last_slot(s) for s in host.LABEL_SLOTS[:n]]
 
 
-def values(run, n=6):
+def values(run, n=7):
     return [run.last_slot(s) for s in host.VALUE_SLOTS[:n]]
 
 
@@ -155,7 +156,7 @@ def main():
 
     # 进 AF: 必须是组 4 六行 (陷阱/自动最后), 不是 SOUND 页
     enter(run, state, cb0, 0)
-    assert run.u32(state + host.SUB_META_OFF + 0x14) == 6 | (6 << 16)
+    assert run.u32(state + host.SUB_META_OFF + 0x14) == 7 | (7 << 16)
     assert run.last_slot(298) == "对焦扩展"
     assert labels(run) == ZH, labels(run)
     assert values(run) == VALS, values(run)
@@ -164,7 +165,7 @@ def main():
     assert run.call(run.row_handler(2)) == 0
     assert run.u32(state + 24) == 1, "拨开关必须留子页"
     assert labels(run) == ZH
-    assert values(run) == ["ON", "ON", "OFF", "ON", "OFF", "OFF"]
+    assert values(run) == ["ON", "ON", "OFF", "ON", "OFF", "OFF", "OFF"]
     cfg = run.files["AF.CFG"][0]
     assert len(cfg) == 20 and cfg[:4] == b"Z6AF" and cfg[4] == 0x7 \
         and cfg[5] == 2, cfg
@@ -173,7 +174,14 @@ def main():
     # 窗里滚动选到尾档, OK 回陷阱页光标落原行; 重开窗居中夹取
     # 尾档可见, 移动后左键返回不改; 返回 933
     # 回对焦扩展光标落陷阱入口行.
+    # 宽 L 行: 拨 ON 留页+刷新+byte15=1 (byte4 不动), 拨回 OFF
     assert run.call(run.row_handler(4)) == 0
+    assert run.u32(state + 24) == 1 and values(run)[4] == "ON"
+    cfg = run.files["AF.CFG"][0]
+    assert cfg[4] == 0x7 and cfg[15] == 1, cfg.hex()
+    assert run.call(run.row_handler(4)) == 0
+    assert values(run)[4] == "OFF" and run.files["AF.CFG"][0][15] == 0
+    assert run.call(run.row_handler(5)) == 0
     assert run.last_slot(298) == "陷阱对焦"
     assert labels(run, 3) == TRAP_ZH, labels(run, 3)
     assert values(run, 3) == ["OFF", "AUTO", "1"]
@@ -230,12 +238,12 @@ def main():
     assert sel(run, state) == 2
     assert back(run, cb0, stay=True) == 933
     assert run.last_slot(298) == "对焦扩展" and labels(run) == ZH
-    assert sel(run, state) == 4, "嵌套返回光标落陷阱入口"
+    assert sel(run, state) == 5, "嵌套返回光标落陷阱入口"
 
     # 自动子页 8 行 (上限): 七个多值行逐个真宿主开列表核标题/
     # 窗/当前档, 左键回自动页光标落原行 (含最后一行未合焦时);
     # 触发间隔/运动/未合焦时 (末行) 真选定, 连拍张数与陷阱互不动.
-    assert run.call(run.row_handler(5)) == 0
+    assert run.call(run.row_handler(6)) == 0
     assert run.last_slot(298) == "自动拍摄"
     assert labels(run, 8) == AUTO_ZH, labels(run, 8)
     assert values(run, 8) == ["OFF", "1", "OFF", "3", "FULL", "3",
@@ -286,8 +294,8 @@ def main():
     # 自动张数/间隔/未合焦), 未合焦已选仍然拍摄=1
     assert cfg[6:15] == bytes([0, 6, 1, 3, 2, 0, 0, 6, 1]), cfg.hex()
     assert back(run, cb0, stay=True) == 933
-    assert sel(run, state) == 5, "嵌套返回光标落自动入口"
-    assert run.call(run.row_handler(4)) == 0
+    assert sel(run, state) == 6, "嵌套返回光标落自动入口"
+    assert run.call(run.row_handler(5)) == 0
     assert values(run, 3) == ["OFF", "AUTO", "20"], "陷阱连拍张数独立"
     assert back(run, cb0, stay=True) == 933
 
@@ -303,7 +311,7 @@ def main():
     back(run, cb0)
     enter(run, state, cb0, 0)
     assert labels(run) == ZH
-    assert values(run) == ["ON", "ON", "OFF", "ON", "OFF", "OFF"]
+    assert values(run) == ["ON", "ON", "OFF", "ON", "OFF", "OFF", "OFF"]
 
     # 英文: 宿主语言规则选 en 表, 顺序/值同
     run, state, cb0 = boot(lang=1)
@@ -312,7 +320,7 @@ def main():
     assert run.last_slot(298) == "Focus extensions"
     assert labels(run) == EN, labels(run)
     assert values(run) == VALS
-    assert run.call(run.row_handler(5)) == 0
+    assert run.call(run.row_handler(6)) == 0
     assert run.last_slot(298) == "Auto capture"
     assert labels(run, 8) == AUTO_EN, labels(run, 8)
     open_list(run, state, 6, "Trigger interval")
@@ -324,7 +332,7 @@ def main():
     assert labels(run, 5)[2] == "*3 (3 s across frame)"
     list_back(run, state, cb0)
     assert back(run, cb0, stay=True) == 933
-    assert run.call(run.row_handler(4)) == 0
+    assert run.call(run.row_handler(5)) == 0
     assert run.last_slot(298) == "Trap focus"
     assert labels(run, 3) == ["Enable", "Start method",
                                "Shots per trigger"]
@@ -358,7 +366,7 @@ def main():
                               "示范"]
     assert values(run, 7)[1] == " "
     assert [run.u32(state + host.GROUP_CNT_OFF + g * 4)
-            for g in range(8)] == [3, 6, 2, 5, 6, 3, 8, 0]
+            for g in range(8)] == [3, 6, 2, 5, 7, 3, 8, 0]
     for idx, title, rows in (
             (1, "对焦扩展", ZH),
             (0, "像素变化拍摄", ["开关", "像素拍摄张数", "延迟时间",
@@ -371,7 +379,7 @@ def main():
         assert run.last_slot(298) == title, idx
         assert labels(run, len(rows)) == rows, (idx, labels(run, 5))
         back(run, cb0)
-    print("AF+SOUND+all7 menu integration OK: group4 six trap/auto last + "
+    print("AF+SOUND+all7 menu integration OK: group4 seven wide-L + trap/auto last + "
           "trap3/auto8 nested + choice lists scroll/confirm/back/cursor, "
           "pages distinct, zh/en, 7 rows")
 

@@ -165,10 +165,13 @@ static void assert_hud(const char *zh, const char *en)
   assert(!strcmp(hud_zh, zh) && !strcmp(hud_en, en));
 }
 static AuState S; static AfHost H; static unsigned MODE, FIDX;
+static int WIDE_ON, ENG_FROZEN;   /* v18 宽 L 开关原值 / 引擎计数冻住 */
 static unsigned tick(unsigned dt)   /* 胶水同款: DISARM 清模式, WAKE 跑 worker */
 {
   NOW += dt;
-  unsigned r = au_tick(&S, &H, NOW, MODE);
+  if (!ENG_FROZEN) tw32(AU_S + 0x3C, NOW / 33);  /* 引擎约 30/s */
+  unsigned r = au_tick(&S, &H, NOW,
+                       MODE | (WIDE_ON ? AU_TICK_WIDEL : 0u));
   if (r & AU_DISARM) MODE = 0;
   if (r & AU_WAKE) au_worker(&S, &H, NOW);
   return r;
@@ -195,7 +198,7 @@ static void reset(void)
   scene_on = 0; t_lv_reset();
   logn = 0; LOG[0] = 0; n_hud = 0; hud_zh[0] = hud_en[0] = 0;
   t_log_rc = 0; n_log_append = 0;
-  MODE = 0; FIDX = 0;
+  MODE = 0; FIDX = 0; WIDE_ON = 0; ENG_FROZEN = 0;
   tw8(AU_MSG + 0x4D, 2); tw32(AU_DIST, 12345);
   memset(&H, 0, sizeof H); H.token = 0x1234; H.cap_cb = 0x9999;
   { static const unsigned char d[9] = {0,0,1,0,2,0,2,2,1};
@@ -224,6 +227,11 @@ static void eye(void) { tw8(AU_L + 0x40, 1); }  /* L 条目0 类型1 */
 static void subject(int on)
 { if (on) box(3024, 2012, 1200, 1200);   /* 5.9% 面积, 过 1/2 档 */
   else { tw8(AU_S + 0x10, 0); tw32(AU_S + 0x38, 0); } }
+static void lbox(int w, int h, int x1, int y1, int x2, int y2)
+{ tw8(AU_AFPKT + 0x44, 4); tw16(AU_AFPKT + 0x90, w);
+  tw16(AU_AFPKT + 0x92, h); tw16(AU_AFPKT + 0x94, x1);
+  tw16(AU_AFPKT + 0x96, y1); tw16(AU_AFPKT + 0x98, x2);
+  tw16(AU_AFPKT + 0x9A, y2); }
 static void mq(unsigned v) { tw8(AU_MSG + 0x4D, v); }
 static void keys(unsigned v) { tw32(AU_INPUT, v); }
 /* v16 点按: 按 60ms 松 80ms (人手量级; 连着点边沿隔 140ms,
@@ -523,7 +531,7 @@ int main(void)
   reset(); tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 1); tw8(AU_DETECT, 2);
   gui(1); MODE = 2; run(3200);
   assert(MODE == 0 && !n_release && strstr(LOG, "DISARM r=19"));
-  assert_hud("请用自动区域AF", "Set auto-area AF");
+  assert_hud("请用自动区域或宽区域AF(L)", "Set auto-area or wide L AF");
   reset(); tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 6); tw8(AU_DETECT, 0);
   gui(1); MODE = 2; run(3200);
   assert(MODE == 0 && !n_release && strstr(LOG, "DISARM r=20"));
@@ -800,7 +808,7 @@ int main(void)
   reset(); arm_auto(); tw8(AU_MSG + 0x45, 0); run(1500);
   tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 1); run(1500);
   assert(MODE == 2); run(1000); assert(MODE == 0);
-  assert_hud("请用自动区域AF", "Set auto-area AF");
+  assert_hud("请用自动区域或宽区域AF(L)", "Set auto-area or wide L AF");
   /* 长曝光: 直接请求 20s 等不回闲进恢复+明说等待, 期间
    * AF 消息全乱也不解除; 回闲后按正常节奏继续拍 */
   reset(); cb_mode = 2; arm_trap(); mq(0); run(300);
@@ -877,7 +885,7 @@ int main(void)
    * 取消原因, 一轮读得出来; BOOT 只一行 (第二轮上膛不重复) */
   reset(); arm_auto(); subject(1); mq(0); run(1000);
   assert(n_release == 3);
-  assert(strstr(LOG, "BOOT v=16 cap=131072"));
+  assert(strstr(LOG, "BOOT v=24 cap=131072"));
   assert(strstr(LOG, "ARM mode=2 frames=3") && strstr(LOG, "unf=1"));
   assert(strstr(LOG, "ARMED mode=2") && strstr(LOG, "TRIG mode=2"));
   assert(strstr(LOG, "KEYFOCUS") && strstr(LOG, "out=1"));
@@ -928,6 +936,102 @@ int main(void)
   assert(n_release == 3 && MODE == 2 && !S.log_stop && !logn);
   t_log_rc = 0; run(8000);
   assert(n_release >= 6 && strstr(LOG, "GROUP rc=1"));
+
+  /* v18 宽 L 目标区 = L 框: 快照换算/边角/菜单档不生效/无效
+   * 不触发/移框清历史; 自动区域中央三档回归 */
+  reset(); S.set[AU_SET_AREA] = 0;            /* 菜单全画面 */
+  tw8(AU_MSG + 0x44, 4); lbox(6048, 4024, 0, 0, 2016, 1341);
+  au_area_snapshot(&S);
+  assert(S.tarea_wide && S.tarea_valid);
+  assert(S.tarea_box[0] == 0 && S.tarea_box[1] == 0 &&
+         S.tarea_box[2] == 128 && S.tarea_box[3] == 86);
+  assert(au_in_area(&S, 64, 40) && !au_in_area(&S, 192, 128));
+  assert(!au_in_area(&S, 128, 40) && !au_in_area(&S, 64, 86));
+  /* 移框清运动历史 (重心不跨区) */
+  S.mo_valid = 1; S.hist_n = 5; S.mo_ok = 1;
+  lbox(6048, 4024, 4032, 2683, 6048, 4024); au_area_snapshot(&S);
+  assert(S.tarea_box[0] == 256 && S.tarea_box[2] == 384 &&
+         S.tarea_box[3] == 256);
+  assert(!S.mo_valid && !S.hist_n && !S.mo_ok);
+  assert(au_in_area(&S, 320, 220) && !au_in_area(&S, 64, 40));
+  /* DX 平面宽高随包走, x/y 分开算 */
+  lbox(3936, 2624, 984, 656, 1968, 1312); au_area_snapshot(&S);
+  assert(S.tarea_box[0] == 96 && S.tarea_box[1] == 64 &&
+         S.tarea_box[2] == 192 && S.tarea_box[3] == 128);
+  /* 无效: 包区域对不上 / 框无面积 -> 不触发不回退中央, 有计数 */
+  tw8(AU_AFPKT + 0x44, 6); au_area_snapshot(&S);
+  assert(S.tarea_wide && !S.tarea_valid && S.dg_roi_bad == 1);
+  assert(!au_in_area(&S, 192, 128));
+  lbox(6048, 4024, 1000, 1000, 1000, 2000); au_area_snapshot(&S);
+  assert(!S.tarea_valid && S.dg_roi_bad == 2 && !au_in_area(&S, 64, 64));
+  /* 自动区域中央三档原样 */
+  tw8(AU_MSG + 0x44, 6); au_area_snapshot(&S);
+  assert(!S.tarea_wide);
+  S.set[AU_SET_AREA] = 0; assert(au_in_area(&S, 0, 0));
+  S.set[AU_SET_AREA] = 1;
+  assert(au_in_area(&S, 192, 128) && !au_in_area(&S, 95, 128) &&
+         au_in_area(&S, 96, 64));
+  S.set[AU_SET_AREA] = 2;
+  assert(au_in_area(&S, 192, 128) && !au_in_area(&S, 127, 128) &&
+         au_in_area(&S, 128, 85));
+  /* 全链纯运动: 框在左上边角, 中央动不拍/框内动拍 (菜单档
+   * 设中央 1/3 也不生效); 框无效不拍 */
+  reset(); SET[2] = 0; SET[3] = 1; SET[5] = 2; SET[6] = 0;
+  arm_auto(); tw8(AU_MSG + 0x44, 4); lbox(6048, 4024, 0, 0, 2016, 1341);
+  mq(0); scene(160, 128, 160, 0); run(1500);
+  assert(!n_release && MODE == 2);
+  scene(0, 8, 160, 0); run(1500); assert(n_release == 1);
+  reset(); SET[2] = 0; SET[3] = 1; SET[6] = 0;
+  arm_auto(); tw8(AU_MSG + 0x44, 4);        /* 显示包全零 = 读不到 */
+  mq(0); scene(0, 8, 160, 0); run(1500);
+  assert(!n_release && MODE == 2 && S.dg_roi_bad > 0);
+  /* 纯运动上膛中切区域不解除, 触发区跟随: 自动->宽L 中央动
+   * 不拍, 切回自动中央动照拍 */
+  reset(); SET[2] = 0; SET[3] = 1; SET[6] = 0;
+  arm_auto(); mq(0); tw8(AU_MSG + 0x44, 4);
+  lbox(6048, 4024, 0, 0, 2016, 1341);
+  scene(160, 128, 160, 0); run(1200);
+  assert(!n_release && MODE == 2 && S.phase == AU_PH_WAIT);
+  tw8(AU_MSG + 0x44, 6); scene(32, 96, 160, 0); run(1500);
+  assert(n_release == 1 && MODE == 2);
+  /* v18 主体放宽到宽 L: 框内主体拍 (框外更大槽不抢最大),
+   * 只有框外不拍, 开关关具体提示, 支持配置互切不解除,
+   * 不支持区域 2s 确认解除, 引擎冻住的陈旧框不拍 */
+  reset(); WIDE_ON = 1; tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 4);
+  tw8(AU_DETECT, 2); lbox(6048, 4024, 0, 0, 2016, 1341); gui(1);
+  MODE = 2; run(800); assert(S.phase == AU_PH_WAIT);
+  box(1000, 670, 1200, 1200); box_slot(1, 4500, 3000, 1600, 1600);
+  mq(0); run(1000); assert(n_release == 3);
+  reset(); WIDE_ON = 1; tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 4);
+  tw8(AU_DETECT, 2); lbox(6048, 4024, 0, 0, 2016, 1341); gui(1);
+  MODE = 2; run(800); box(4500, 3000, 1600, 1600); mq(0); run(2000);
+  assert(!n_release && MODE == 2);
+  reset(); tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 4);
+  tw8(AU_DETECT, 2); lbox(6048, 4024, 0, 0, 2016, 1341); gui(1);
+  MODE = 2; run(3200); assert(MODE == 0);
+  assert_hud("请开启宽区域AF(L)侦测",
+             "Turn on wide-area AF L detection");
+  reset(); WIDE_ON = 1; arm_auto();          /* 自动区域上膛 */
+  tw8(AU_MSG + 0x44, 4); lbox(6048, 4024, 0, 0, 2016, 1341);
+  run(1500); assert(MODE == 2 && S.phase == AU_PH_WAIT);
+  tw8(AU_MSG + 0x44, 6); run(1500);
+  assert(MODE == 2 && S.phase == AU_PH_WAIT);
+  tw8(AU_MSG + 0x44, 4); run(500);
+  box(1000, 670, 1200, 1200); mq(0); run(1000);
+  assert(n_release == 3);                    /* 切回宽 L 照拍 */
+  reset(); WIDE_ON = 1; arm_auto(); tw8(AU_MSG + 0x44, 1);
+  run(2400); assert(MODE == 0);              /* 单点不支持 */
+  assert_hud("请用自动区域或宽区域AF(L)",
+             "Set auto-area or wide L AF");
+  reset(); WIDE_ON = 1; tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 4);
+  tw8(AU_DETECT, 0); lbox(6048, 4024, 0, 0, 2016, 1341); gui(1);
+  MODE = 2; run(3200); assert(MODE == 0);    /* a4 关 */
+  reset(); WIDE_ON = 1; ENG_FROZEN = 1;
+  tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 4); tw8(AU_DETECT, 2);
+  lbox(6048, 4024, 0, 0, 2016, 1341); gui(1); MODE = 2; run(800);
+  box(1000, 670, 1200, 1200); mq(0); run(2000);
+  assert(!n_release && MODE == 2);           /* 陈旧框不拍 */
+  ENG_FROZEN = 0; run(1000); assert(n_release == 3);
 
   printf("test_auto_host PASS (hud=%d)\n", n_hud);
   return 0;

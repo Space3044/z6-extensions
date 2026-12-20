@@ -14,7 +14,7 @@ for t in audit_hooks test_loader_unicorn \
          test_slow_unicorn test_tab_icon_unicorn \
          test_focal_rt_unicorn test_menu_groups_unicorn \
          test_menu_subrows_unicorn \
-         test_menu_nested_unicorn test_lv_unicorn test_lamp_unicorn test_boot_wait_unicorn; do
+         test_menu_nested_unicorn test_lamp_unicorn test_wide_af_unicorn test_boot_wait_unicorn; do
     echo "== $t"
     "$PY" "$t.py"
 done

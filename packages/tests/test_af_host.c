@@ -381,7 +381,8 @@ int main(void)
   /* 默认全开 0xF (菜单顺序/落盘在 Unicorn 测; 这里核位定义
    * 不变 + 四项在同一开关字下各过自己的门, 不换开关) */
   assert(AF_SW_COLOR == 0x1 && AF_SW_DISTANCE == 0x2 &&
-         AF_SW_HANDOFF == 0x4 && AF_SW_AFC == 0x8 && AF_SW_ALL == 0xF);
+         AF_SW_HANDOFF == 0x4 && AF_SW_AFC == 0x8 &&
+         AF_SW_WIDEL == 0x20 && AF_SW_ALL == 0x2F);
   reset(); tw8(AFT_S + 0x10, 4); tick(0xF, 20);
   for (unsigned i = 0; i < AFCD_NCELLS; i++)
     assert(tm16(afcd_cell(&AFCD_CELLS[i])) == 0x0102);  /* 绿框 */
