@@ -46,7 +46,7 @@ from the pin (development only, and the report says so).
   generate or commit such material without it.
 - The `BATCH` pin covers the EG only (size, SHA-256, resident); it
   carries no package names, versions or hashes. A default run
-  refuses a product that differs from `release-d5c35687`, and
+  refuses a product that differs from `release-64bbcea1`, and
   `--packages-dir` checks each `*.PATCH` it finds for header, body
   CRC and the built firmware's resident — any nonzero count
   (no nine-package or 16-on-card limit here), and nothing
@@ -54,7 +54,7 @@ from the pin (development only, and the report says so).
   example a package-only update merged into the batch, which
   needs no pin change and is not identified by
   this check). Exact current package bytes are
-  `../../releases/release-d5c35687/SHA256SUMS`; do not describe the
+  `../../releases/release-64bbcea1/SHA256SUMS`; do not describe the
   package check as more than same-resident.
   `loader-manifest.json` embeds the local build path in its
   `loader_eg` field, so its checksum does not reproduce across
@@ -74,10 +74,10 @@ from the pin (development only, and the report says so).
 
 ## Rules
 
-- The `BATCH` pin is the batch `release-d5c35687`
+- The `BATCH` pin is the batch `release-64bbcea1`
   (EG 34,815,510 B, SHA-256
-  `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`,
-  resident `0xdab468f7`). Update it in the same change that cuts a
+  `64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`,
+  resident `0x15377ee4`). Update it in the same change that cuts a
   firmware batch; a package-only update under the same resident
   does not move it. Boot loading has no fixed delay:
   attempts 1..131, 100 ms between attempts, attempts 1..50 require

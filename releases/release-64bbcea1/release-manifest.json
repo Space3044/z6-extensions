@@ -1,0 +1,26 @@
+{
+  "eg": "EG162080.BIN",
+  "eg_size": 34815510,
+  "eg_sha256": "64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c",
+  "loader_eg_sha256": "3c550d383f043bc1f2ca66def5f3d0af2e3fe1ee50b603554433cb71363583b5",
+  "base_resident_id": "0xb0b15fe6",
+  "resident_id": "0x15377ee4",
+  "font": {
+    "tail_base": "0x12013678",
+    "tail_bytes": 1312668,
+    "ext_font_addr": "0x12013678",
+    "ext_font_size": 1312474,
+    "stock_font2_size": 302174,
+    "font_table_addr": "0x12153d54",
+    "size_table_addr": "0x12153db4",
+    "stock_codepoints": 867,
+    "extended_codepoints": 3900,
+    "added_glyphs": 3033,
+    "added_gb2312_level1": 3012,
+    "added_ascii": 20,
+    "added_own_noto": "阱",
+    "from_z30_stock": "余剩力占原唯峰干扰映识超",
+    "z30_extra_overlap_excluded": 44
+  },
+  "note": "feature packages must be packed/restamped at resident_id; old packages are rejected S=05"
+}

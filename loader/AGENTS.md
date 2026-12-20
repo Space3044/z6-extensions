@@ -16,24 +16,24 @@ values, not permanent promises.
 - Target: Nikon Z6 firmware C 3.80 only. `EG_BASE 0x10020000`. All
   addresses hard-coded with original-byte assertions; a build against any
   other version fails by design.
-- Current batch `release-d5c35687`
-  (resident `0xdab468f7`). Hooks/data are 54/28.
+- Current batch `release-64bbcea1`
+  (resident `0x15377ee4`). Hooks/data are 70/28.
   Flash the current batch only. Current
   values (manifest authoritative):
   - `loader-eg.bin` sha256
-    `936f36e6712547262aa1b8fb09406f4264c003a3d95c6fa30f87b52578cd8b0f`,
-    base resident `0x39c3dcb7`
+    `3c550d383f043bc1f2ca66def5f3d0af2e3fe1ee50b603554433cb71363583b5`,
+    base resident `0xb0b15fe6`
   - `EG162080.BIN` 34,815,510 B, sha256
-    `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`,
-    resident `0xdab468f7`
+    `64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`,
+    resident `0x15377ee4`
   - Font tail 1,312,668 B; Simplified Chinese 867 to 3900 glyphs
     (+3012 GB2312 level-1, +20 ASCII, +own Noto 阱 U+9631)
-  - `tests/run.sh` is the current suite (hook audit 54/28 + loader and
+  - `tests/run.sh` is the current suite (hook audit 70/28 + loader and
     host Unicorn tests, lamp and the 59-check boot-wait test
     included). AF/REMOTE come from `../packages/` or the current
     batch record; never use or re-stamp copies from other batch
-    directories. Current lv consumer: AF motion
-    differencing, step 4 / divider 1, acquire at arm only
+    directories. The grey frame is in the AF package (step 4 /
+    divider 1, acquire at arm only)
 - **Offline results are not camera verification.** Unicorn/QEMU
   do not model sequencer timing, audio, companion-MCU power,
   shutdown sequencing, or stock drawing pixels; the boot-wait
@@ -53,9 +53,9 @@ values, not permanent promises.
   hooks, font, chip icon) + package format/packing tools
   (`meta_section`, sample `pack_patch`) + loader-only tests. Feature
   packages are **not** here; see [../packages/](../packages/).
-- Static diff vs stock: 25,806 differing bytes in the base EG
+- Static diff vs stock: 24,833 differing bytes in the base EG
   (manifest `diff_bytes_vs_stock`), enumerated by the hook audit
-  as 54 hook sites + 28 data differences + 7 caves. Zebra/focal
+  as 70 hook sites + 28 data differences + 8 caves. Zebra/focal
   are static, no switches, by design.
 - Some source docstrings cite `loader-research/*.md` reports that are
   not in this repository — provenance only, not paths that resolve.
@@ -151,8 +151,8 @@ Parameters and variants:
 | `src/grid_host.py` | Grid host: firmware holds only 5 hooks + dispatch + `grid_set`; handler logic is supplied by the caller via a handler table. |
 | `src/input_host.py` | Input host: report-publish arbitration (slot 0 = menu/playback remap, slot 1 = full-press eat), shutter/pair/event/capture four-layer full-press interception. The second handler argument is a report pointer or a small `src` integer (0/1/2/4 firmware; 3 is package-side), not uniformly NULL; the layer contracts are in its docstring -- do not simplify them away. |
 | `src/hud_host.py` | Shooting banner API (`hud_version()` 4; the manifest `hud.desc`/`contract` description still says v2 and omits the font-size bits -- the code and this file are authoritative) + EVF/HDMI display modes + per-commit re-assert (F cave 2264 B, manifest `hud.bytes`, + E fragment 1323 B + D 334 B): packages only publish, firmware measures width, stock commit path renders. |
-| `src/lv_host.py` | Live-view grey-frame host (G cave, 1980 B): acquire swaps the seven recognition RAM associate slots, hook validates + copies (step/divider) into two package buffers, release restores stock. No static hook, no timer. |
 | `src/lamp_host.py` | Access-lamp host (G-cave tail 184 B + B-cave stub): hook on stock light-on `0x101E5352`, `lamp_set`, update-blink LR pass. No timer. |
+| `src/wide_af_host.py` | Wide-area AF (L) host v3 (H cave 1,020 B + C-cave CV/AF-task veneers): 16 photo-only sites (CV 5, AF select/job/publish 4, display 3, focus drive pdaf/desc, engine engset/engmsg), shared dispatch core + `wide_af_set`, stock replay when no package/off/bad magic/zero entry/video; logic in the AF package adapters. No timer/task/lock. |
 | `src/tab_icon_host.py` | Eighth-tab chip icon (group 9, 5 PNGs + colour bar, lookup hook). |
 | `src/diag_layout.py` | Shared RAM block / fragment address map. |
 | `src/diag_host.py` | Zero-fill of retired diagnostic fragments; keeps the address map stable. Do not delete. |
@@ -169,8 +169,8 @@ Parameters and variants:
 | `third_party/LICENSE-wl-z30-MIT.txt` / `OFL-Noto-CJK.txt` | Licence texts. Attribution is mandatory; see Prohibitions. |
 | `assets/chip-alpha-M32-box-64x52.png` / `chip-M32-box-64x52.svg` | Chip-icon alpha PNG (build-required) and its SVG source. No icon generator is included. |
 | `tests/run.sh` | Packs the sample fixtures, then runs the audit and the ten tests below. |
-| `tests/audit_hooks.py` | Hook/data diff audit: 54 hook sites + 28 data differences vs stock. |
-| `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lv_unicorn.py` (lv host: acquire/slot validation, step/divider copy, double buffer, generation, release; 67 checks) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks). |
+| `tests/audit_hooks.py` | Hook/data diff audit: 70 hook sites + 28 data differences vs stock. |
+| `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_wide_af_unicorn.py` (wide-L host: 16 sites stock replay, adapter registers, setter; 243 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks). |
 | `requirements.txt` | keystone-engine 0.9.2, capstone 5.0.9, unicorn 2.1.4 (tests only). |
 
 Tool entries (everything else under `src/` and `third_party/` is an
@@ -187,11 +187,11 @@ by `build_release.py`):
   first. Not a feature package for installation on a card.
 - `tests/audit_hooks.py`: no arguments; needs `$Z6_STOCK_EG` and a
   build dir with `loader-eg.bin` + manifest. Audits the **base** EG:
-  54 hook sites + 28 data diffs + 7 caves (as declared in
+  70 hook sites + 28 data diffs + 8 caves (as declared in
   `SITES`/`DATA_RANGES`/`CAVES`), whole-instruction coverage,
   re-entry targets, input/shutter literals, three retired diag hooks
   back to stock; nonzero exit on any mismatch. The font tail's two
-  font-table pointers (`0x103FCA94/98`) are outside 54/28 because
+  font-table pointers (`0x103FCA94/98`) are outside 70/28 because
   the base EG has no tail. A data-diff identity mismatch means an
   undeclared change — investigate it before registering anything.
 - `tools/build_noto_glyphs.py`: `--z30-firmware` and `--noto`
@@ -294,9 +294,8 @@ derivation accepts the pre-finalize pointer (+0x24 fallback), the input
 table is shadow RAM and needs no menu block, `grid_set` resolves the
 block through toplcd `tl_block` (published preferred, pre-finalize
 fallback) so INIT registration works, while grid dispatch/XMP wrap,
-HUD and lv go through menu `get_state`, which accepts only the
-published (post-finalize) block -- HUD is used after finalize, lv is acquired
-lazily and never in INIT, and SLOW's top-LCD exposure callback registers
+and HUD go through menu `get_state`, which accepts only the
+published (post-finalize) block -- HUD is used after finalize, and SLOW's top-LCD exposure callback registers
 lazily from menu callbacks. Do not generalise one host's timing to the
 others, and do not ignore enable-segment return codes.
 
@@ -522,35 +521,19 @@ painter lazily allocates it; dropping the pointer leaks pool
 objects) -- the stock invalidate (`cache+0xd8=1`) forces layout
 rebuild. No delay/retry timer, switch hook, or second widget.
 
-### Live-view grey frame
+### Live-view grey frame (not in firmware)
 
-`lv_acquire/release/frame/frame_done/stats/version`, stubs at
-`lv_host.BASE` `0x11210C80` +0/+4/+8/+12/+16/+20 (the G cave
-starts `0x11210C76`, 10 B zero head margin; manifest `lv_frame` is
-authoritative).  Cfg 32 B (size_version, token, buf0, buf1, cap,
-step 1/2/4, divider 1..30, reserved); frame out 52 B
-(size_version, seq, job_ts, id, dims, out_dims,
-step|display<<8|stride<<16, flags, job+0x1b4, job+0x1bc,
-generation, candidates, buffer); stats 32 B.  0 OK / 1
-busy-not-owner-no-new / 2 bad / 3 no block or slots not stock.
-Single consumer; two package buffers; claimed buffer never
-overwritten, latest wins, over-capacity dropped whole.  The
-hook runs synchronously in the recognition job (probe validation
-chain + post-copy recheck, trylock drop, no I/O/alloc/wait),
-tail-calls stock associate `0x100B9469` with its return value
-unchanged -- never invent one.  No timer (9/9 full), no static
-hook; slots stock without a consumer.  Acquire lazily, never
-INIT; the consumer supplies its own pacing (its existing chain,
-or an own task sleeping on the stock task delay -- frames are
-pull-only, not a clock source); a probe holding the slots
-makes acquire return 3.  State menu-block 9256..9415.  Keystone
-silently truncates out-of-range cbz/cbnz: this
-host uses none, asserted in `check_branches`.
+No firmware API. The whole grey-plane access (seven RAM
+associate slots, validation chain, double buffer) lives in
+the AF package, its sole consumer (`packages/af/af_lv.c.inc`,
+same ABI the former host had); the manifest carries no
+`lv_frame` key and menu-block 9256..9415 is spare zero. The
+seven slots are a single resource: no other package may swap
+them or acquire a second stream.
 
 ### Access lamp
 
-`lamp_set(on)` at `lamp_host.BASE` `0x11211440` (G-cave tail after
-lv; manifest `access_lamp.set` authoritative; one flag word, no owner arbitration, last caller wins) -> 0 OK / 3 no menu
+`lamp_set(on)` at `lamp_host.BASE` `0x11211440` (G-cave tail; manifest `access_lamp.set` authoritative; one flag word, no owner arbitration, last caller wins) -> 0 OK / 3 no menu
 block.  One static hook on the stock light-on entry `0x101E5352`
 (covered movs r1,#1; mov r2,r0) via a 10 B B-cave long-jump stub
 `0x10D3288C` (G cave is past b.w range; resume likewise
@@ -576,20 +559,25 @@ inference.
   static data + fragments
 - E `0x111F9896..0x111FA18C` same kind: slow-host static data + HUD fragment
 - F `0x111E24B6..0x111E2DB0` HUD host
-- G `0x11210C76..0x11211570` same kind: lv grey-frame + lamp hosts (last word
-  zero, pointed at)
+- G `0x11210C76..0x11211570` same kind: lamp host in the tail,
+  the rest zero (last word zero, pointed at)
+- H `0x111CB0D6..0x111CB9D0` same kind: wide-area AF (L) host
+  (1,020 B body at `0x111CB0E0`, 16 photo-only sites, CV/AF-task veneers in
+  C; last word zero, pointed at)
 - Free space in the current batch (measured by placement
-  intervals; counting
-  strings, the resident word and runtime-written alias windows as used):
-  A 126 B, B 238 B, C 122 B, D 112 B, E 19 B, F 34 B, G 134 B -- 785 B
-  total, all fragments, largest contiguous 120 B in G (about 116 B after
-  the trailing zero word). No large retired-diagnostic reserve remains.
-  One unused same-kind language-padding gap exists at
-  `0x111CB0D6..0x111CB9D0` (2,298 B all zero), but four alignment
-  pointers point into it; it needs a D-G-grade pointer audit before any
-  use and must not be treated as available space. New firmware-side
-  hosts fit only ~100 B trampolines/contact points; logic belongs in
-  packages.
+  intervals; counting strings, the resident word and
+  runtime-written alias windows as used): A 126 B, B 238 B,
+  C 66 B (56 B wide-L CV/AF-task veneers), D 112 B, E 19 B, F 34 B,
+  G 2,114 B (grey-frame host moved to the AF package; 1,994 B
+  contiguous before the lamp host, 120 B tail), H 1,264 B --
+  3,973 B total; outside G/H all fragments, G's 1,994 B is the
+  largest contiguous block (H host body 1,020 B, build print;
+  trailing words zero). No large retired-diagnostic
+  reserve remains. H (`0x111CB0D6..0x111CB9D0`, 2,298 B) is a
+  language-padding gap enabled with a D-G-grade pointer audit
+  asserted in the build. Logic still belongs in packages where
+  a package can hold it.
+
 - Loader hook `0x101120F0`; input hook `0x101B63E6`; HUD commit
   `0x102F435A` / traverse `0x102973BE`; font-table literals
   `0x103FCA94/98`; stock font tables `0x1090D0C0/0x1090D120` (24
@@ -633,7 +621,7 @@ inference.
 ## Prohibitions
 
 - Do not present Unicorn or emulator results as real-hardware
-  verification. The lv frame copy's frame-rate cost is not
+  verification. The AF in-package grey-frame copy's frame-rate cost is not
   quantified -- do not claim a measured cost for it.
   Neither models sequencer timing, audio, companion-MCU power, shutdown
   sequencing, or stock drawing pixels.

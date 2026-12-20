@@ -105,14 +105,14 @@ resident 指纹不同，现行批次功能包会被相机以 `S=05` 拒绝，且
 | `release-manifest.json` / `loader-manifest.json` | 批次与宿主地址清单（后者含本机构建路径，故其校验值与发布版不同，内容其余部分一致） |
 | `OFL-Noto-CJK.txt` | 字库中 Noto 字形的 SIL OFL 1.1 许可证 |
 
-现行批次为 `release-d5c35687`（`EG162080.BIN`
+现行批次为 `release-64bbcea1`（`EG162080.BIN`
 34,815,510 字节，SHA-256
-`d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`，
-resident `0xdab468f7`）。开机加载无固定延时：100 ms
+`64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`，
+resident `0x15377ee4`）。开机加载无固定延时：100 ms
 轮询至多 131 次，前 50 次同时看界面门与存储卡，第 51 次
 （5.0 秒）起只看存储卡；`WL.LOG` 首行 `S=NN` 为十六进制
 轮询次数，其后各包 `S=01` 表示加载成功。本工具以原厂 EG
-加原厂 Z30 为输入生成的产物与 `release-d5c35687` 的 pin
+加原厂 Z30 为输入生成的产物与 `release-64bbcea1` 的 pin
 逐字节一致（大小、SHA-256、resident 全部相符），不一致时
 默认拒绝写出；九个功能包的同批校验全部通过。
 

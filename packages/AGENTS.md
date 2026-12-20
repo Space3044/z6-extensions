@@ -15,10 +15,10 @@ beyond what package work needs.
   code (file service, BodyVR, etc.) are hard-coded C 3.80 values with their
   contracts in comments; host addresses come from `loader-manifest.json` at
   build time.
-- Current batch `release-d5c35687` (resident
-  `0xdab468f7`; EG 34,815,510 B, SHA-256
-  `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`).
-  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v54, AF v16,
+- Current batch `release-64bbcea1` (resident
+  `0x15377ee4`; EG 34,815,510 B, SHA-256
+  `64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`).
+  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v54, AF v24,
   REMOTE v11, LAMP v1, DEMO v4 (REMOTE v10 is superseded; do not
   use it). `S=01` in `WL.LOG` means only that a package loaded;
   never tick a function off from the load result alone. Boot wait:
@@ -31,19 +31,19 @@ beyond what package work needs.
   batches or stale AF/REMOTE copies; `release-545b3044` in
   particular has a known extended-exposure freeze and must not
   be flashed. Batch SHA256SUMS in
-  `../releases/release-d5c35687/`:
+  `../releases/release-64bbcea1/`:
 
   | Package | Bytes | SHA-256 |
   | --- | ---: | --- |
-  | `SLOW.PATCH` | 2932 | `de83ee69d90ea8e4172f8c9cc68e968d63b4f1b31d0bf4cf9a417307bf860cbc` |
-  | `SOUND.PATCH` | 6792 | `e1795ea42c928bd72a795eda25a2ed802bb46349926f1c438e94a4904e860200` |
-  | `GRID.PATCH` | 6892 | `bce4d5636183a96e699b4128bb089fb24eac5b485b7a09070b1c4ab040ac2a57` |
-  | `JOY.PATCH` | 1356 | `216caa7da05ef75296b47562df1946e8facb3a866c668e440bdfd68c06d66414` |
-  | `PIXEL.PATCH` | 70840 | `d8b7d16197ddd898a6eb7e53a60405bd0f5c25a650b630adae126e47d550371f` |
-  | `AF.PATCH` | 32108 | `1d7889e6d6ffc0c44bd6e7391dded74d53c2e899439c77b3f2f63aa8daf3b80a` |
-  | `REMOTE.PATCH` | 6608 | `8ccacd4b58c9e2bd3a2521a72c42e181054885f57739f037ace79efeb9e8768c` |
-  | `LAMP.PATCH` | 1216 | `e65ec7fda17e1b89938b4f8cf43a93881f1019c8b1504686c5f2905e0ea2c92d` |
-  | `DEMO.PATCH` | 1744 | `a4815b00e839646ea01b52c1dbe9c717d9686d9501b241ed4320ca5e2126c89e` |
+  | `SLOW.PATCH` | 2932 | `218ba53c952e308f93ab51c92003b384b9a3e9aab0f09c974f1b21e35a1c0787` |
+  | `SOUND.PATCH` | 6792 | `850c1f99e010c5f39d0af18b439259d79dedefec4cda852bfaac06a79a722322` |
+  | `GRID.PATCH` | 6892 | `095ca5d15360ff0832cac0d80f370d3d18ef85d7a340ba0e542af9d2dadbf46f` |
+  | `JOY.PATCH` | 1356 | `4bfc24b7104ea6ca3b5eb88be6290272ad9bd8b906f28afa60ceadcde7607cfa` |
+  | `PIXEL.PATCH` | 70840 | `44a0c25a47c6912bccb17df9bdc3dd778c348e68261a12ea11251ecc81e51d16` |
+  | `AF.PATCH` | 36628 | `c57617f45a417fb838af71e900493ea383f7158a72f30c5f3fd83b169ae96b48` |
+  | `REMOTE.PATCH` | 6608 | `b254cd7bc61e410bfaf17ac35dd5bb6cc9381d8e6af1bb0cea019bf4f3db8406` |
+  | `LAMP.PATCH` | 1216 | `91735511f4c534bf62ba58b2eeea666f0a76ec09c88c1714861cada9bbb6353f` |
+  | `DEMO.PATCH` | 1744 | `e920dec0b2bdf5908790bf724e33808438246acae90865b258a59725c9b6b93e` |
 
 - **Compiler sensitivity:** GRID/PIXEL/AF/REMOTE carry compiled C
   blobs; byte-identity of all four was verified
@@ -114,8 +114,8 @@ Parameters (as defined in `common/cli.py`; the nine
   2. `--release-manifest` if given, else `release-manifest.json` **next to
      the loader manifest** — the normal release case, because the font tail
      changes the resident and the loader manifest holds only the base
-     resident (`0x39c3dcb7` for batch `release-d5c35687`), not the release one
-     (`0xdab468f7`);
+     resident (`0xb0b15fe6` for batch `release-64bbcea1`), not the release one
+     (`0x15377ee4`);
   3. the loader manifest's base `resident_id` (test copies against a bare
      `loader-eg.bin`).
   The build prints the manifest path and `resident 0x... (from <source>)`;
@@ -156,15 +156,17 @@ size, tail size, and SHA-256.
 | `pixel/pixel_pkg.py` (7559 lines) / `pixel/build.py` | PIXEL v54: menu + calibration submenu, arming and full-press interception (input slot 1), series state machine, settings snapshot/restore, HUD banners, calibration and marking orchestration, `PIXEL.CFG` / `PIXELCAL.DAT`. |
 | `pixel/cal_core.c` (2010 lines) / `pixel/cal_core.h` (211 lines) | Freestanding C core, fixed-point, no floating point: in-camera NEF green-subgrid registration + MakerNote marking. Shared by camera blob and host test. |
 | `pixel/cal_blob_build.py` | Build-time clang + ld.lld compile to a position-independent Thumb blob embedded in the TAIL; source-hash cache in the system temp dir; no prebuilt blob/hex in the repo. |
-| `af/af_pkg.py` (1294 lines) / `af/build.py` | AF v16 glue: group 4 parent + group 5/6 nested subpages, nine choice lists, `AF.CFG`, timer chain 0x1E + worker, C blob build (lv host addresses injected from the manifest). |
+| `af/af_pkg.py` (1335 lines) / `af/build.py` | AF v24 glue: group 4 parent (seven rows) + group 5/6 nested subpages, nine choice lists, `AF.CFG`, timer chain 0x1E + worker, C blob build (wide-af host address injected from the manifest; `Z6_AF_WIDEL_PROBE=1` is a test-only probe build, never a release package). |
 | `af/af_features.c` / `af/af_features.h` | AF C scheduler (tick/worker split, HUD arbitration) and interface/state layout. |
 | `af/af_colour_distance.c.inc` / `af/af_tracking.c.inc` | Green AF-C points + MF distance display; 3D handoff + AF-C enhancement state machine. |
-| `af/af_auto.h` / `af/af_auto.c.inc` / `af/af_motion.c.inc` | Trap focus + auto capture parameters/state machines; grey-frame motion difference + lv host adapter. Version semantics are recorded in the headers — read them before editing. |
+| `af/af_lv.c.inc` | Live-view grey frame in-package (moved from the firmware G cave, same ABI/validation chain): seven RAM slot swap on arming, synchronous job copy, double buffer, stock restore on release; single consumer, state malloc'd once behind a package-RAM pointer word. |
+| `af/af_wide.c.inc` | Wide-area AF (L) adapters for the firmware host's sixteen sites (photo only, stock a4, L-box filtering, in-box subject focus drive) plus the auto-capture L-box snapshot; probe logging only under `AF_WIDEL_PROBE`. |
+| `af/af_auto.h` / `af/af_auto.c.inc` / `af/af_motion.c.inc` | Trap focus + auto capture parameters/state machines; grey-frame motion difference + in-package lv adapter. Version semantics are recorded in the headers — read them before editing. |
 | `remote/remote_pkg.py` (762 lines) / `remote/build.py` | REMOTE v11 glue: menu switch, `REMOTE.CFG` (only file IO; no card log), timer 0x26 poll, stock CURRENT_TIME callback wrapper + code-frame queue, build-time stock-EG Bluetooth evidence assertions, C blob build. |
 | `remote/remote_features.c` | REMOTE C core: stock-state-machine wireless bring-up, daily advertising, wake restore/bounded recovery, shot queue + simulated keys. |
 | `lamp/lamp_pkg.py` / `lamp/build.py` | LAMP v1: access-lamp switch, `LAMP.CFG`, firmware `lamp_set`; no timer/group/input slot. |
 | `demo/demo_pkg.py` (178 lines) / `demo/build.py` | DEMO v4: developer template + HUD demo (`hud_version()` is now 4); the tier table is the package-side sample code. |
-| `tests/run.sh` | Builds test copies of all nine at the loader build's **base** resident plus badcrc fixtures, then runs twelve Unicorn tests + six C host tests. PIXEL Unicorn dominates. |
+| `tests/run.sh` | Builds test copies of all nine at the loader build's **base** resident plus badcrc fixtures, then runs thirteen Unicorn tests + seven C host tests. PIXEL Unicorn dominates. |
 | `tests/test_paths.py` | Shared test-path helper (not a test, not run by `run.sh`): `$Z6_BUILD_DIR`, `$Z6_PACKAGE_TEST_DIR`, `$Z6_STOCK_EG`. |
 | `tests/test_grid_unicorn.py` / `test_grid_xmp_unicorn.py` (real stock crd writer + append: stock byte-identical refusals, stock+372B crs, rectangles x ratios, INIT registration) / `test_sound_unicorn.py` (1551 checks at v9) / `test_sound_interval_unicorn.py` (88 checks: interval normalisation, mute/restore, claim rules, 500 ms/1 s cadence, no card file) / `test_toplcd_unicorn.py` (998 checks) | Per-package Unicorn tests. |
 | `tests/test_multi_unicorn.py` | Whole-round load/menu/JOY/PIXEL full-press interception/HUD dispatch/bad-package rejection. |
@@ -173,7 +175,7 @@ size, tail size, and SHA-256.
 | `tests/test_af_unicorn.py` / `test_af_menu_integration.py` | Actual AF package (nested pages, choice lists, trap/auto chains) and true menu-host integration (AF+SOUND, seven packs, zh/en). `AF_MANIFEST`/`AF_PATCH`/`AF_RESIDENT` override the test-copy defaults. |
 | `tests/test_lamp_unicorn.py` | Actual LAMP package: default ON, toggle/config/host word, persisted OFF at INIT, corrupt->ON, language, current menu layout, full set, zero resources, duplicate S=10. |
 | `tests/test_remote_unicorn.py` | REMOTE scenarios (47 sims at v11): code frames, bring-up, daily switch, wake restore, queue/fixed hold, no-log/CFG-only IO, old log untouched, lost-signal persistent wake. |
-| `tests/test_af_host.c` / `test_auto_host.c` / `test_motion_host.c` / `test_fake_lv.h` / `test_key_sim_host.c` | C host tests: AF arbitration, trap/auto semantics, motion difference (synthetic; optional grey-frame directory argument), fake lv host, shared key simulation. |
+| `tests/test_af_host.c` / `test_auto_host.c` / `test_motion_host.c` / `test_fake_lv.h` / `test_key_sim_host.c` | C host tests: AF arbitration, trap/auto semantics, motion difference (synthetic; optional grey-frame directory argument), fake in-package lv, shared key simulation. |
 | `tests/test_cal_host.c` | Calibration C core host test on synthetic NEFs (`cc -Wall -O1 -I../pixel ... cal_core.c -lm`). |
 | `tests/test_grid_crop_host.c` | Crop-mark C core host test: coordinates, 372-byte XMP text, every fail-closed guard, format-call emit byte-identical to the text reference. |
 | `tests/z6_nef_fixture.py` | Actual Z6 NEF layout fixture, built from a recorded NEF layout; sentinel pattern, not a real photo. |
@@ -453,11 +455,11 @@ next shot.
   NEF/RAW. No in-camera merge (settled design: too slow in camera); the PC merge tool is
   `../tools/pixel-merge-pc/`, not in this directory. Absent = no row, no full-press interception, stock.
 
-### AF v16
+### AF v24
 
-- 对焦扩展 / Focus extensions (350), subpage group 4 (six rows: MF
+- 对焦扩展 / Focus extensions (350), subpage group 4 (seven rows: MF
   distance display, Green AF-C points, AF-C enhancement, 3D tracking,
-  then Trap focus and Auto capture entries), nested group 5 (trap, 3
+  Wide-area AF L detection, then Trap focus and Auto capture entries), nested group 5 (trap, 3
   rows) and group 6 (auto, 8 rows) via firmware `menu_sub_open`. Value
   column blank when idle (a count would mislead), TRAP/AUTO when armed.
   Timer 0x1E (survive), one worker, no input slot, no EDITS, **no card log** (there is no AF log to collect). Video is never touched; both
@@ -468,6 +470,25 @@ next shot.
   off/video. Tracking hands a stable in-focus subject to the stock
   coordinate request; locking stock calls run only in the worker.
   Range lock is **not** implemented.
+- Wide-area AF (L) detection: default OFF, persisted (`AF.CFG`
+  byte15). Photo only; follows stock a4 (off/face/face+eye/animal);
+  detection window follows the L-box centre, only subjects whose
+  centre is inside the L box are accepted, subject box shown with
+  the L outline kept, and focus follows the in-box subject: three
+  further stock area gates (PDAF window large-area route, frame
+  descriptor subject block, AF-task engine mode word) are restored
+  to the stock subject path only for a qualified in-box subject --
+  the mode word is written 4 for the engine run and restored to 3
+  before the result message, so geometry, display and message area
+  stay wide (L) and genuine auto-area is never touched. No
+  qualified subject (or subject outside the box) = stock wide-area
+  focus that frame, no hysteresis, never an out-of-box subject.
+  Wide (S) and video are stock; switch off or package absent =
+  stock replay at all sixteen firmware sites. Detection mechanism
+  and verified parameters from WonderLantern Z7 wide-area
+  detection (MIT); the focus-drive gates are this project's own
+  Z6 work, own host/package form. Release builds carry no probe and no card log
+  (`Z6_AF_WIDEL_PROBE=1` test builds only).
 - Trap/auto are mutually exclusive, boot OFF, disarm on menu entry,
   single-frame + self-timer off + bracketing off, specific-reason HUD
   refusals, quality per camera settings. Choice lists for all nine
@@ -491,6 +512,12 @@ next shot.
   hold, >=700 ms cycle + shutter estimate, **no completion signal on
   the key path** (the direct-release busy bytes never move there,
   camera-proven — never reintroduce that criterion).
+  In wide-area (L) the target area is the L box itself (value
+  column AF-L; the menu full/1/2/1/3 setting is saved but inert,
+  unreadable box = no trigger, no centre fallback), and the
+  subject condition accepts auto-area AF or wide (L) with the
+  detection switch on (in-box subjects only); switching between
+  the two supported configurations does not disarm.
   Bulb/Time refused; no arming time cap; busy is not failure.
   Half-press AF start must stay at the stock default (AF-ON-only AF
   start means the simulated half-press does not focus).
