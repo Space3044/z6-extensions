@@ -891,6 +891,9 @@ static void log_i(const CalOps *ops, int v) {
 static void log_flush(const CalOps *ops) {
     if (ops->io.flush) ops->io.flush(ops->io.ctx);
 }
+static int ops_canceled(const CalOps *ops) {
+    return ops->canceled && ops->canceled(ops->io.ctx);
+}
 /* v38 UI prompt: log line is additive and NOT flushed
  * here (the next scheduled flush carries it; no extra
  * card I/O is inserted before a series). */
@@ -1188,6 +1191,18 @@ int cal_run(const CalOps *ops, CalWs *ws) {
     snapshot_baseline(ws);
     for (round = 1; round <= 6; round++) {
         int rc, abort, frames, nnew = 0, maxerr;
+        if (ops_canceled(ops)) {
+            /* v53: latched during the baseline scan or the
+             * previous round; prepare_round no longer
+             * clears it, and no frame of this round runs. */
+            log_s(ops, "CALCANCEL r=");
+            log_i(ops, round);
+            log_s(ops, "\n");
+            log_flush(ops);
+            ui_set(ops, 2005);
+            status = 2;
+            break;
+        }
         if (round > 1)
             ui_set(ops, 50);   /* prepare next round */
         ops->prepare_round(ops->io.ctx, round);
@@ -1210,6 +1225,18 @@ int cal_run(const CalOps *ops, CalWs *ws) {
             log_i(ops, abort);
             log_s(ops, " frame=");
             log_i(ops, frames);
+            log_s(ops, "\n");
+            log_flush(ops);
+            ui_set(ops, 2005);
+            status = 2;
+            break;
+        }
+        if (ops_canceled(ops)) {
+            /* v53: pressed during the round's last exposure
+             * (a complete normal group would still mark;
+             * calibration has nothing to keep). */
+            log_s(ops, "CALCANCEL r=");
+            log_i(ops, round);
             log_s(ops, "\n");
             log_flush(ops);
             ui_set(ops, 2005);
@@ -1271,6 +1298,20 @@ int cal_run(const CalOps *ops, CalWs *ws) {
         hist_rc[round - 1] = rc;
         hist_drift[round - 1][0] = ws->err_q8[2 * ws->count];
         hist_drift[round - 1][1] = ws->err_q8[2 * ws->count + 1];
+        if (ops_canceled(ops)) {
+            /* v53: latched during analysis.  Checked before
+             * the retry, the adjust and the save gate, so a
+             * cancelled calibration never writes a table --
+             * not even from the round that would have saved.
+             * The old table stays exactly as it was. */
+            log_s(ops, "CALCANCEL r=");
+            log_i(ops, round);
+            log_s(ops, "\n");
+            log_flush(ops);
+            ui_set(ops, 2005);
+            status = 2;
+            break;
+        }
         if (rc != 0) {
             /* v36: a drift/register-failed round is
              * RETRIED, not fatal.  Audit of the repeated

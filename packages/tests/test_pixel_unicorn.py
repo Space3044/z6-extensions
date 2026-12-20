@@ -28,6 +28,17 @@ asserts that desc on every show, behaviour unchanged.
 v52: marker IO chunking only (16KB readback, whole-directory
 reads); scenarios 82/86 pin the file-service call counts and
 the contiguous full readback range, bytes and gates unchanged.
+v53 unified cancel (scenarios 88-93, and 26/30/31/32/44
+rewritten to the new shape), as narrowed by v54 before v53
+reached a camera: half before the first full press is ignored
+completely (level, release, repetition, both grips, cal arm
+too -- scenario 88/93, and nothing latched is carried into
+the series), half into full starts, and only post-500ms-clean
+half/full level, menu re-entry after leaving it, and video
+latch the one abort=12 cancel bit; playback never does;
+exposures finish and the latch lands between frames, cal
+analysis latches and the round boundary honours it without
+saving.
 v10: INIT forces OFF + CFG 0
 (boot CFG 1 no longer traps the row ON), toggling ON
 writes no config, arm success defers a one-shot stock
@@ -269,6 +280,7 @@ PHASE_BYTE = 0xC183DF3C
 READY_WORD = 0xC2376DAC
 MENU_ROOT = 0x00010002
 HALF, FULL = 0x80000000, 0x40000000
+VIDEO_BYTE = 0xC24CC980  # v53: 0 photo / nonzero video (AF AU_CTX)
 STATE_BYTE = 0xC18B6168
 BUSY = 0xC18B619C
 CB_SLOT = 0xC18B5EC0
@@ -368,7 +380,7 @@ def build_tail():
     assert sections[3] == struct.pack("<I", 0), "PIXEL has EDITS"
     meta = sections[5]
     pkg_id, version = struct.unpack_from("<II", meta, 0)
-    assert pkg_id == 0x50495831 and version == 52, hex(pkg_id)
+    assert pkg_id == 0x50495831 and version == 54, hex(pkg_id)
     # v48: no card log -- the path string itself is gone
     assert b".LOG" not in data and b"PIXEL.CFG" in data
     tail = bytearray(sections[1])
@@ -447,6 +459,7 @@ class Harness:
         self.uc.mem_map(0xC183D000, 0x1000)
         self.uc.mem_map(0xC1F90000, 0x1000)
         self.uc.mem_map(0xC200D000, 0x1000)
+        self.uc.mem_map(VIDEO_BYTE & ~0xFFF, 0x1000)
         self.uc.mem_map(TASK_TEMPLATE & ~0xFFF, 0x1000)
         self.uc.mem_write(TASK_TEMPLATE,
                           bytes(range(0x40, 0x40 + 0x1C)))
@@ -586,6 +599,8 @@ class Harness:
         self.defer_polls = None
         self.wait_block_polls = None
         self.interval_cancel_polls = None
+        self.delay_hook = None  # v53: fn(ms) on every task delay
+        self.release_hook = None  # v53: fn(n) at each capture
         # hook only mock entry addresses (v28 cal LK is
         # tens of millions of instructions; a global code
         # hook makes unicorn crawl)
@@ -1221,6 +1236,8 @@ class Harness:
                 if self.defer_polls <= 0:
                     self.defer_polls = None
                     uc.mem_write(CAP_BYTE, bytes([0]))
+            if self.delay_hook is not None:
+                self.delay_hook(ms)
             if self.pending_d2 is not None:
                 left, cb = self.pending_d2
                 left -= 1
@@ -1303,6 +1320,8 @@ class Harness:
                     uc.mem_write(CAP_BYTE, bytes([1]))
             if self.touch_after_release:
                 self.set_shutter(HALF | FULL)
+            if self.release_hook is not None:
+                self.release_hook(len(self.releases))
             self.ret(0)
         elif addr == TIMER_START:
             tid, ms, cb = (uc.reg_read(UC_ARM_REG_R0),
@@ -2127,8 +2146,10 @@ def main():
     assert len(h.releases) == 4 and "END abort=0" in h.log()
     assert "seen=" in h.log()
 
-    # 26. menu root during phase 2 returns to phase 1
-    #     (only menu does); press again then works
+    # 26. v53: menu root during phase 2 CANCELS (the arm
+    #     was seen out of the menu first); the old return
+    #     to phase 1 is gone.  Switch OFF, no frame, and a
+    #     fresh arm still works
     h = Harness()
     h.init(); h.action()
     h.set_live()
@@ -2137,10 +2158,9 @@ def main():
     for _ in range(5):
         h.timer_cb()
     h.set_menu(); h.timer_cb()
-    log = h.log()
-    assert "phase=1" in log.split("phase=2", 1)[1], log
-    assert not h.releases and h.value() == "ON"
-    h.drive_series()
+    assert "PIXEL3 ARM abort=12" in h.log(), h.log()
+    assert not h.releases and not h.sends and h.value() == "OFF"
+    h.action(); h.drive_series()
     assert len(h.releases) == 4 and "END abort=0" in h.log()
 
     # 27. stale callback exits are logged/counted, not
@@ -2237,10 +2257,9 @@ def main():
         assert len(h.releases) == 4, mode
         assert "END abort=0" in h.log(), mode
 
-    # 30. transient frame0 touch (v10): shutter still
-    #     held when the worker starts, releases during
-    #     the bounded wait -> 4 consecutive zero polls,
-    #     series runs, no abort=12
+    # 30. v53: half level already present when the worker
+    #     starts (post_clean) cancels in WAIT at once --
+    #     the old transient-touch tolerance is gone
     h = Harness(frame0_clear_after=3)
     h.init(); h.action()
     h.set_live()
@@ -2250,46 +2269,45 @@ def main():
         h.timer_cb()
     h.timer_cb()                           # producer
     assert h.worker_scheduled and not h.sends
-    h.set_shutter(HALF)                    # still held
+    h.set_shutter(HALF)
     h.pump_worker()
     log = h.log()
-    assert len(h.releases) == 4 and "END abort=0" in log, log
-    assert "sw=00000000 frame=4" in log, log
-    # pre-move gate nz,nz,nz(clears),0,0,0,0 = 6 delays;
-    # 4 pre-capture gates 4 zero polls = 3 delays each
-    assert h.delays.count(25) == 6 + 4 * 3, h.delays
+    assert "WAIT touched" in log, log
+    assert not h.releases and not h.sends
+    assert "END abort=12" in log and "frame=0" in log, log
     assert h.value() == "OFF"
     assert h.files["A:\\Z6\\PIXEL.CFG"] == cfg(0)
 
-    # 31. persistent half-only (v11 real-log shape):
-    #     gate window expires half-only -> SWGATE +
-    #     continue, series completes, auto-OFF
+    # 31. v53: half pressed during the frame0 settle is
+    #     refused by the pre-capture gate: no capture,
+    #     centre+restore, abort=12, auto-OFF
     h = Harness()
     h.init(); h.action()
-    h.set_live()
-    assert h.press_full() == HALF; h.timer_cb()
-    h.release_full()
-    for _ in range(20):
-        h.timer_cb()
-    h.timer_cb()                           # producer
-    h.set_shutter(HALF)                    # never releases
-    h.pump_worker()
+    seen500 = []
+    def _settle_half(ms):
+        if ms == 500 and not seen500:
+            seen500.append(ms); h.set_shutter(HALF)
+    h.delay_hook = _settle_half
+    h.drive_series()
     log = h.log()
-    assert len(h.releases) == 4 and "END abort=0" in log, log
-    assert "SWGATE half frame=0" in log, log
-    assert "sw=80000000 frame=4" in log, log
+    assert seen500 and not h.releases, log
+    assert "END abort=12" in log and "frame=0" in log, log
+    assert "CENTRE0" in log and len(h.d2_sends) == 1
     assert h.value() == "OFF"
     assert h.files["A:\\Z6\\PIXEL.CFG"] == cfg(0)
 
-    # 32. exact v10 real log: half bit reasserts on
-    #     MOVE0 (hands-off) -> v11 gate logs SWGATE and
-    #     the four frames run, no abort=12
+    # 32. exact v10 real-log shape under v53: half bit
+    #     reasserts on MOVE0.  It now cancels SAFELY (no
+    #     capture, centre+restore, OFF) instead of
+    #     shooting -- which is why the hands-off camera
+    #     test gates this feature: if the current shutter
+    #     layer still does this by itself, half-cancel
+    #     must not ship
     h = Harness(touch_on_move=True)
     h.init(); h.run_series()
     log = h.log()
-    assert len(h.releases) == 4 and "END abort=0" in log, log
-    assert "MOVE0" in log and "CAP0" in log, log
-    assert "SWGATE half frame=0" in log, log
+    assert not h.releases and "END abort=12" in log, log
+    assert "MOVE0" in log and "CAP0" not in log, log
     assert "CENTRE0" in log and len(h.d2_sends) == 1
     assert h.value() == "OFF"
     assert h.files["A:\\Z6\\PIXEL.CFG"] == cfg(0)
@@ -2531,11 +2549,13 @@ def main():
     assert h.settings[0x308] == 0
     assert len(h.releases) == 4 and "END abort=0" in log
 
-    # 44. v16 strict trigger: half bits never trigger;
-    #     gate-miss press poisoned (held transition into
-    #     shooting eats level but never latches); fresh
-    #     eaten press then works, miss=1 in END, press_ms
-    #     stamped at the press itself
+    # 44. v16 strict trigger: half bits never trigger
+    #     (v54: nor cancel -- level and release both leave
+    #     the arm standing, scenario 88 in full); gate-miss
+    #     press poisoned
+    #     (held transition into shooting eats level but
+    #     never latches); fresh eaten press then works,
+    #     miss=1 in END, press_ms stamped at the press
     h = Harness()
     h.init(); h.action(); h.timer_cb()       # menu exit post
     h.set_live()
@@ -2544,7 +2564,15 @@ def main():
         h.timer_cb()
     assert "phase=2" not in h.log(), h.log()
     assert h.word(h.state() + 0x15C) == 0
+    assert h.value() == "ON"                 # level alone: no cancel
     h.set_shutter(0)
+    for _ in range(5):
+        h.timer_cb()
+    assert "abort=12" not in h.log(), h.log()   # release: no cancel
+    assert h.value() == "ON" and not h.sends
+    assert h.word(h.state() + 0x1A4) & 0xE1 == 0  # nothing latched
+    h = Harness()
+    h.init(); h.action(); h.timer_cb()       # menu exit post
     h.set_menu()
     assert h.press_full() == HALF | FULL      # gate miss
     assert h.word(h.state() + 0x204) == 1
@@ -4002,6 +4030,245 @@ def main():
     assert h.files["A:\\Z6\\PIXEL.LOG"] == old_log
     assert not [c for c in h.open_calls
                 if c[0].upper().endswith(".LOG")]
+
+    # 88. v54 half press, the maintainer's focusing habit:
+    #     before the first full press it is ignored completely
+    #     (repeated press/release, both grips -- no cancel, no
+    #     trigger, no bit latched to carry into the series,
+    #     which then shoots whole); half held into full starts
+    #     normally; a press begun in playback and held into
+    #     live view is nothing either; half inside the 500 ms
+    #     clean window only resets that count; and the first
+    #     half AFTER the window cancels on the spot (the
+    #     worker-side shapes are scenarios 30/31/91/92)
+    h = Harness()
+    h.init(); h.action(); h.timer_cb()
+    h.set_live()
+    for bits in (HALF, HALF, 0x20000000, HALF | 0x20000000):
+        h.set_shutter(bits)
+        for _ in range(8):
+            h.timer_cb()
+        assert h.value() == "ON" and not h.releases, h.log()
+        h.set_shutter(0)
+        for _ in range(4):
+            h.timer_cb()
+        assert h.value() == "ON", h.log()
+    assert "abort=12" not in h.log() and "phase=2" not in h.log()
+    assert h.word(h.state() + 0x15C) == 0
+    assert h.word(h.state() + 0x1A4) & 0xE1 == 0  # no latch at all
+    h.drive_series()                         # nothing carried in
+    assert len(h.releases) == 4 and "END abort=0" in h.log(), h.log()
+    h = Harness()                            # half into full
+    h.init(); h.action(); h.timer_cb()
+    h.set_live(); h.set_shutter(HALF)
+    for _ in range(8):
+        h.timer_cb()
+    assert h.press_full() == HALF; h.timer_cb()
+    h.release_full()
+    for _ in range(21):
+        h.timer_cb()
+    h.pump_worker()
+    assert len(h.releases) == 4 and "END abort=0" in h.log(), h.log()
+    h = Harness()                            # begun in playback
+    h.init(); h.action(); h.timer_cb()
+    h.set_live(); h.timer_cb()
+    h.set_playback(); h.set_shutter(HALF)
+    for _ in range(4):
+        h.timer_cb()
+    h.set_live()
+    for _ in range(4):
+        h.timer_cb()
+    h.set_shutter(0)
+    for _ in range(4):
+        h.timer_cb()
+    assert h.value() == "ON", h.log()
+    h.drive_series()
+    assert len(h.releases) == 4 and "END abort=0" in h.log(), h.log()
+    h = Harness()                            # half held post-trigger
+    h.init(); h.action(); h.set_live()
+    assert h.press_full() == HALF; h.timer_cb()
+    h.release_full(); h.set_shutter(HALF)
+    for _ in range(40):
+        h.timer_cb()
+    assert h.value() == "ON" and not h.worker_scheduled, h.log()
+    h.set_shutter(0)
+    for _ in range(21):
+        h.timer_cb()
+    h.pump_worker()
+    assert len(h.releases) == 4 and "END abort=0" in h.log(), h.log()
+    h = Harness()                            # half inside the window
+    h.init(); h.action(); h.set_live()
+    assert h.press_full() == HALF; h.timer_cb()
+    h.release_full()
+    for _ in range(10):                      # 250 ms clean
+        h.timer_cb()
+    h.set_shutter(HALF)                      # tap before 500 ms
+    for _ in range(4):
+        h.timer_cb()
+    assert h.value() == "ON" and "abort=12" not in h.log(), h.log()
+    h.set_shutter(0)
+    for _ in range(19):                      # count was reset: not yet
+        h.timer_cb()
+    assert not h.worker_scheduled, h.log()
+    assert h.word(h.state() + 0x1A4) & 0x80 == 0
+    for _ in range(2):                       # 20th clean poll + producer
+        h.timer_cb()
+    h.pump_worker()
+    assert len(h.releases) == 4 and "END abort=0" in h.log(), h.log()
+    h = Harness()                            # first half after it
+    h.init(); h.action(); h.set_live()
+    assert h.press_full() == HALF; h.timer_cb()
+    h.release_full()
+    for _ in range(20):                      # -> phase 3, post_clean
+        h.timer_cb()
+    assert h.word(h.state() + 0x1A4) & 0x80
+    h.set_shutter(HALF); h.timer_cb()
+    assert "PIXEL3 ARM abort=12" in h.log(), h.log()
+    assert h.value() == "OFF" and not h.sends and not h.releases
+    assert not h.worker_scheduled
+    assert h.hud_calls[-1][1:3] == ("像素变化拍摄已取消",
+                                    "Pixel shift canceled")
+
+    # 89. v53 menu / video / playback while armed: the arm
+    #     menu itself never cancels, playback never does, a
+    #     later menu root does; video cancels once out of
+    #     the menu (including arming from the video menu)
+    h = Harness()
+    h.init(); h.action()
+    for _ in range(3):
+        h.timer_cb()                         # still in the arm menu
+    assert h.value() == "ON", h.log()
+    h.set_live(); h.timer_cb()
+    h.set_playback()
+    for _ in range(5):
+        h.timer_cb()
+    h.set_live(); h.timer_cb()
+    assert h.value() == "ON", h.log()
+    h.set_menu(); h.timer_cb()
+    assert "PIXEL3 ARM abort=12" in h.log(), h.log()
+    assert h.value() == "OFF" and not h.sends
+    h = Harness()
+    h.init(); h.action(); h.set_live(); h.timer_cb()
+    h.uc.mem_write(VIDEO_BYTE, bytes([1])); h.timer_cb()
+    assert "PIXEL3 ARM abort=12" in h.log(), h.log()
+    assert h.value() == "OFF" and not h.sends
+    h = Harness()
+    h.init(); h.uc.mem_write(VIDEO_BYTE, bytes([1]))
+    h.action(); h.timer_cb()                 # video menu: no cancel yet
+    assert h.value() == "ON", h.log()
+    h.set_live(); h.timer_cb()               # out into video live view
+    assert "PIXEL3 ARM abort=12" in h.log(), h.log()
+    assert h.value() == "OFF"
+
+    # 90. v53 delay period: menu re-entry and video cancel
+    #     in WAIT before any move (half is scenario 30,
+    #     playback keeping the wait is scenario 35)
+    for setup in ("menu", "video"):
+        h = Harness()
+        h.init(); h.action(); h.set_live()
+        assert h.press_full() == HALF; h.timer_cb()
+        h.release_full()
+        for _ in range(21):
+            h.timer_cb()
+        assert h.worker_scheduled
+        if setup == "menu":
+            h.set_menu()
+        else:
+            h.uc.mem_write(VIDEO_BYTE, bytes([1]))
+        h.pump_worker()
+        assert "WAIT touched" in h.log(), (setup, h.log())
+        assert "END abort=12" in h.log() and not h.releases
+        assert not h.sends and h.value() == "OFF", setup
+
+    # 91. v53 exposures: half during a frame only latches,
+    #     that frame finishes and the series stops at once
+    #     (no next move); half during the LAST frame keeps
+    #     the complete group; a brief tap sampled only by
+    #     the running 25 ms timer stays latched after the
+    #     shutter is clean again
+    h = Harness()
+    h.init()
+    h.release_hook = lambda n: h.set_shutter(HALF) if n == 1 else None
+    h.run_series()
+    log = h.log()
+    assert len(h.releases) == 1 and "END abort=12" in log, log
+    assert "frame=1" in log and "CENTRE0" in log, log
+    assert "CAP1" not in log, log
+    assert h.value() == "OFF"
+    h = Harness()
+    h.init()
+    h.release_hook = lambda n: h.set_shutter(HALF) if n == 4 else None
+    h.run_series()
+    assert len(h.releases) == 4 and "END abort=0" in h.log(), h.log()
+    h = Harness()
+    h.init(); h.action(); h.set_live()
+    assert h.press_full() == HALF; h.timer_cb()
+    h.release_full()
+    for _ in range(21):
+        h.timer_cb()
+    assert h.worker_scheduled                # running, timer kept
+    assert h.word(TIMER_SLOT + 0x10), "series poll not armed"
+    h.set_shutter(HALF); h.timer_cb()        # timer latches it
+    h.set_shutter(0)                         # tap already over
+    h.pump_worker()
+    assert "END abort=12" in h.log() and not h.releases, h.log()
+    assert h.word(TIMER_SLOT + 0x10) == 0    # worker stopped the poll
+
+    # 92. v53 half level during the frame interval cancels
+    #     on the 100 ms poll (full-press bit is scenario 67)
+    h = Harness(files={"A:\\Z6\\PIXEL.CFG": cfg(0, 48)})
+    h.init()
+    h.delay_hook = lambda ms: (h.set_shutter(HALF)
+                               if ms == 100 and h.releases else None)
+    h.run_series()
+    log = h.log()
+    assert len(h.releases) == 1, log
+    assert "END abort=12" in log and "frame=1" in log, log
+    assert "CENTRE0" in log and h.value() == "OFF", log
+
+    # 93. v53/v54 calibration cancel: half before the first
+    #     full press is focusing and ignored; half during
+    #     the round's
+    #     last exposure stops before analysis; half during
+    #     the SECOND round's analysis (the round that would
+    #     save) is latched by the analysis yield and honoured
+    #     before the save gate -- no table written, old state
+    #     kept, canceled prompt, waste frames kept
+    h = Harness(files=dict(cal_files), entry_meta=dict(cal_meta))
+    h.init(); h.cal_arm(); h.make_nefs = True
+    h.emu_count = 900000000
+    h.set_live()                             # v54: cal arm, half is AF
+    for _ in range(2):
+        h.set_shutter(HALF)
+        for _ in range(6):
+            h.timer_cb()
+        h.set_shutter(0)
+        for _ in range(4):
+            h.timer_cb()
+    assert "abort=12" not in h.log(), h.log()
+    assert h.word(h.state() + 0x1A4) & 0xE1 == 0
+    h.release_hook = lambda n: h.set_shutter(HALF) if n == 5 else None
+    h.drive_series()
+    log = h.log()
+    assert len(h.releases) == 5, log
+    assert "CALCANCEL r=1" in log and "CALEND status=2" in log, log
+    assert "CALNEW" not in log and "CALSAVED" not in log, log
+    assert "A:\\Z6\\PIXELCAL.DAT" not in h.files
+    assert h.value() == "OFF"
+    h = Harness(files=dict(cal_files), entry_meta=dict(cal_meta))
+    h.init(); h.cal_arm(); h.make_nefs = True
+    h.emu_count = 900000000
+    h.delay_hook = lambda ms: (h.set_shutter(HALF) if ms == 2
+                               and len(h.releases) >= 10 else None)
+    h.drive_series()
+    log = h.log()
+    assert len(h.releases) == 10, log
+    assert "CALCANCEL r=2" in log and "CALEND status=2" in log, log
+    assert "CALSAVED" not in log, log
+    assert "A:\\Z6\\PIXELCAL.DAT" not in h.files
+    assert "CALUI code=2005" in log, log
+    assert h.value() == "OFF"
+    assert h.nef_seq == 10                   # waste kept
 
     print("PIXEL UNICORN PASS")
 
