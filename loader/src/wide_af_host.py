@@ -6,7 +6,7 @@ wonder-lantern-z7, src/z7_extensions/features/wide_area_af_z7.S
 (MIT, Copyright (c) 2026 WonderLantern; licence text in
 loader/third_party/LICENSE-wl-z30-MIT.txt, same author/licence),
 carried through this project's own loader and package shape: the
-firmware owns twelve mid-function stock contact points, one shared
+firmware owns sixteen mid-function stock contact points, one shared
 dispatch core and one setter; every detection decision lives in
 the registering package's adapters (AF package, af_wide.c.inc).
 No WonderLantern core is transplanted.
@@ -20,7 +20,7 @@ at the video site and the stock replay everywhere else.  A future
 video phase is a firmware change plus a batch, not a package
 update; that is accepted in exchange for zero video surface now.
 
-Why tail-jump adapters and not a C handler: eleven of the twelve
+Why tail-jump adapters and not a C handler: nearly all of the
 sites are mid-function with nearly every register live, and the
 reference adapters each replay/rewrite and resume at an absolute
 stock address without returning.  A single C entry
@@ -68,7 +68,7 @@ Placement: body in the H cave (0x111cb0d6..0x111cb9d0, the
 2,298-byte language-padding gap between D and F, enabled with
 the D-G grade pointer audit in build_loader.py; 10-byte head
 margin, pointed-at last word stays zero).  H is past b.w range
-from the CV and AF clusters, so the five 4-byte CV windows b.w
+from the CV and AF clusters, so the seven 4-byte CV/AF-task windows b.w
 to 8-byte literal veneers in the C-cave fragment at 0x10d49f9c,
 the 10-14-byte AF windows carry an in-place literal jump, and
 the three display sites b.w directly.  Window tails are nops.
@@ -92,11 +92,33 @@ detwin on the request's valid byte, display on packet fields and
 style, so the worst case is one frame of subject/outline
 disagreement that heals next frame.  No lock, no grace delay.
 
-Handler table (package RAM, 12 words, adapter address | 1,
+Handler table (package RAM, 16 words, adapter address | 1,
 0 = that site stays stock):
   +0 animal  +4 submit  +8 detwin  +12 keep  +16 route
   +20 select +24 preview +28 frame +32 publish
-  +36 dispmode +40 disppos +44 outline
+  +36 dispmode +40 disppos +44 outline +48 pdaf +52 desc
+  +56 engset +60 engmsg
+
+Engine mode pair (2026-12-20, probe-convicted): the AF task
+recomputes the engine mode word (workspace+0x10, 0xC21838D0)
+from the descriptor area byte at 0x100E78D4 (wide L = 3, auto
+= 4) and every stock "use the subject point" branch honours
+only 4, so the pdaf/desc subject block arrived and was never
+read for target choice (camera probe: mode 3, target point
+the 32767 default, 245/245 lines).  engset covers the engine
+prepare call itself (0x100E8496 bl 0x1018D716, the first
+consumer; parameter assembly 0x100E82D2 has just rewritten
+the word on every path), engmsg the two loads just before the
+result message reverse-maps the word back to an area byte
+(0x100E8B58).  The adapter writes 4 only for descriptor
+area 4 with a subject class the desc site itself filled
+(1..2) and restores 3 before the message, so geometry,
+display and the message area stay wide L.  Abort paths
+between the pair (0x100E84C4 / pipeline nonzero) return
+without a message and leave the word at 4 until the next
+frame's assembly rewrites it before any consumer; a switch
+flip mid-frame can likewise cost one message its area byte,
+the same honest one-frame race as every other site.
 
 API (AAPCS Thumb, address in loader-manifest.json):
   wide_af_set(table, on) -> 0 OK / 3 ERR_STATE (no menu block)
@@ -123,6 +145,9 @@ assert 8144 + 4 <= STATE_OFF and STATE_OFF + 12 <= 8160
 SUBMIT_CV = 0x101EB01C
 DETECTION_WINDOW = 0x100B9016
 BUILD_AF_TARGETS = 0x1016A326
+PDAF_SETUP = 0x10113F04
+DESC_SUBJECT = 0x10184EFA
+ENGINE_PREPARE = 0x1018D716
 
 # name, site, window, stock bytes, shape
 #   shape: 'veneer' 4B b.w to a C veneer, 'literal' in-place
@@ -140,6 +165,19 @@ SITES = [
     ("dispmode", 0x10368880, 10, "70b590f8441000240729", "branch"),
     ("disppos", 0x10368358, 10, "e16e91f84430062b08d0", "branch"),
     ("outline", 0x104394E0, 10, "d8f8044040463a465946", "branch"),
+    # 2026-12-20 focus drive: stock forces area 4 to the large-
+    # area PDAF path (0x101140fa r7=0; area 6 with a subject
+    # keeps r7=1) and clears the AF descriptor subject block
+    # unless area 6 (0x101854da).  Adapters restore the stock
+    # subject path only for an in-ROI wide-L subject.
+    ("pdaf", 0x101140FC, 16, "3246cde900083b4629465046fff7fcfe", "literal"),
+    ("desc", 0x101854DA, 12, "94f84d11062916d0c4f87801", "literal"),
+    # 2026-12-20 engine mode pair (see header): engset is the
+    # engine prepare BL, engmsg the two loads before the result
+    # message reads the mode word back.  Both b.w to C veneers
+    # (H is out of b.w range from the AF task, C is not).
+    ("engset", 0x100E8496, 4, "a5f03ef9", "veneer"),
+    ("engmsg", 0x100E8B52, 4, "616fce6f", "veneer"),
 ]
 HOOK_OLD = {a: bytes.fromhex(h) for _n, a, _w, h, _s in SITES}
 TABLE_OFF = {n: 4 * i for i, (n, *_r) in enumerate(SITES)}
@@ -268,6 +306,36 @@ def _replay(ks, name, addr):
                  "    mov r2, r7\n"
                  "    mov r1, r11\n", addr)
         return c + _jmp(ks, addr + len(c), 0x104394EA)
+    if name == "pdaf":
+        c = _asm(ks, "    mov r2, r6\n"
+                 "    strd r0, r8, [sp]\n"
+                 "    mov r3, r7\n"
+                 "    mov r1, r5\n"
+                 "    mov r0, r10\n"
+                 + _call(PDAF_SETUP), addr)
+        return c + _jmp(ks, addr + len(c), 0x1011410C)
+    if name == "desc":
+        # cmp area,#6; subject tail calls stock filler, else clear
+        prefix = "    ldrb.w r1, [r4, #333]\n    cmp r1, #6\n"
+        plen = len(_asm(ks, prefix, addr))
+        clear = _asm(ks, "    str.w r0, [r4, #376]\n", addr+plen+4)
+        no = clear + _jmp(ks, addr+plen+4+len(clear), 0x101854E6)
+        head = _asm(ks, prefix + "    beq.w w_desc\n"
+                    + "    nop\n" * (len(no)//2) + "w_desc:\n", addr)
+        yes_addr = addr + len(head)
+        yes = _asm(ks, "    add.w r1, r4, #376\n    mov r0, r7\n"
+                   + _call(DESC_SUBJECT), yes_addr)
+        return (head[:plen+4] + no + yes
+                + _jmp(ks, yes_addr+len(yes), 0x101854E6))
+    if name == "engset":
+        c = _asm(ks, _call(ENGINE_PREPARE), addr)
+        return c + _jmp(ks, addr + len(c), 0x100E849A)
+    if name == "engmsg":
+        # The two stock loads; r0=1/r2=4/r3=3 are live for the
+        # message tbb after the window and stay untouched.
+        c = _asm(ks, "    ldr r1, [r4, #0x74]\n"
+                 "    ldr r6, [r1, #0x7c]\n", addr)
+        return c + _jmp(ks, addr + len(c), 0x100E8B56)
     raise AssertionError(name)
 
 

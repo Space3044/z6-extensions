@@ -230,7 +230,7 @@ assert STATE_SIZE <= 4091, STATE_SIZE   # INIT adr.w state imm12
 # +0x31c C 状态, 其后 choice 描述符/字段/语种 (CHOICE_*_OFF).
 
 CONFIG = dict(
-    file="AF.PATCH", version=20,
+    file="AF.PATCH", version=24,
     pkg=0x41463031, name="AF",      # 'AF01', 与现行 pkg_id 无撞
     order_key=350,                  # 方案 B: 像素变化 150 之后, 遥控快门 360 前
     summary_prio=0, summary=False,
@@ -252,8 +252,8 @@ def build_blob(man):
     只有 .text, 无未定义符号). 每次现编, 无预编译产物."""
     lv_defs = []  # 取景灰度帧已搬入本包 (af_lv.c.inc), 无固件地址
     wide = man.get("wide_af")
-    assert wide and wide.get("version") == 1, \
-        "manifest 无 wide_af v1 (旧批): 宽 L 必须配新宿主固件"
+    assert wide and wide.get("version") == 3, \
+        "manifest 无 wide_af v3 (旧批): 宽 L 引擎钉眼必须配新宿主固件"
     lv_defs.append(f"-DAF_WIDE_SET_ADDR={int(wide['set'], 16) | 1:#x}u")
     if os.environ.get("Z6_AF_WIDEL_PROBE") == "1":
         lv_defs.append("-DAF_WIDEL_PROBE")
@@ -386,10 +386,12 @@ def pack_package(man, resident):
         stubs += (f"c_{name}:\n    adr.w r12, af_blob_lit\n"
                   f"    ldr r12, [r12, #4]\n")
         n = offs[name] + 1
-        while n:            # addw imm12 分块, blob 涨多大都不回绕
-            stubs += f"    addw r12, r12, #{min(n, 4095)}\n"
-            n -= min(n, 4095)
-        stubs += "    bx r12\n"
+        assert n < 65536, (name, n)   # movw 一次到位
+        # 旧 addw imm12 分块随 blob 涨大变长, 探针版把 INIT 到
+        # 标签表的 adr.w 顶出 imm12 (守卫实测回绕); 固定长桩
+        # 让胶水布局与 blob 大小无关. r3 借一格栈, 参数原样.
+        stubs += (f"    push {{r3}}\n    movw r3, #{n}\n"
+                  "    add r12, r3\n    pop {r3}\n    bx r12\n")
 
     sw_stubs = "".join(
         f"af_sw{i}_value_fn:\n    movs r1, #{i}\n    b.w af_switch_value\n"

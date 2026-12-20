@@ -4090,7 +4090,7 @@ bc2_done:
     ]
 
     # Wide-area AF (L) host (2026-12-20, wide_af_host.py):
-    # twelve mid-function contact points, one dispatch core,
+    # sixteen mid-function contact points, one dispatch core,
     # one setter; detection logic in the registering package.
     # Photo only: the video window-size site stays stock bytes
     # (asserted) and the core gates on the photo/video byte.
@@ -4100,7 +4100,7 @@ bc2_done:
     # D-G).  The other two aligned words pointing in are PNG
     # IDAT coincidences (0x111cb1c0 lands inside the body, as
     # in the G cave).  Asserted exact.  Resident gains the
-    # whole gap plus the twelve hook windows; the C-cave
+    # whole gap plus the sixteen hook windows; the C-cave
     # veneers are inside the C cave already.
     _h_lo, _h_hi = wide_af_host.H_CAVE_BASE, wide_af_host.H_CAVE_END
     assert not any(stock[_h_lo - EG_BASE:_h_hi - EG_BASE]), \
@@ -4128,7 +4128,7 @@ bc2_done:
     static_patches += [
         (wide_af_host.BASE, bytes(len(wide_code)), wide_code,
          "wide-area AF (L) host dispatch core + setter + "
-         "twelve stubs with stock replays (H cave language-"
+         "sixteen stubs with stock replays (H cave language-"
          "text padding gap; photo only, stock without a "
          "consumer)"),
         (wide_af_host.VENEER, bytes(len(wide_veneer_code)),
@@ -5002,7 +5002,7 @@ bc2_done:
             "base": hex(wide_af_host.BASE),
             "bytes": len(wide_code),
             "set": hex(wide_af_host.SET),
-            "version": 1,
+            "version": 3,
             "h_cave_base": hex(wide_af_host.H_CAVE_BASE),
             "h_cave_end": hex(wide_af_host.H_CAVE_END),
             "veneer": hex(wide_af_host.VENEER),
@@ -5013,7 +5013,7 @@ bc2_done:
                       in wide_af_host.SITES},
             "table_off": dict(wide_af_host.TABLE_OFF),
             "contract": "wide_af_set(table, on) -> 0 OK / 3 no "
-                        "menu block; table = 12 adapter words "
+                        "menu block; table = 16 adapter words "
                         "(address|1, 0 = stock) in table_off "
                         "order; adapters never return, enter "
                         "with r0-r11/lr/sp as at the stock site "

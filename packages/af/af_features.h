@@ -83,8 +83,8 @@ typedef struct {
   u32 hud_hold_until;         /* 自动快门提示后距离让行截止 (同 token) */
   u32 pad_hdr[3];
   u8 cd[128];                 /* A 线 AfCdBlock */
-  u8 trk[192];                /* B 线 AfTrk */
-  u8 pad_au[48];
+  u8 trk[176];                /* B 线 AfTrk */
+  u8 pad_au[64];   /* 宽 L 适配器表 16 字 */
   AuState au;                 /* 自动快门 (头三字完成回调写) */
 } AfPkgState;
 _Static_assert(__builtin_offsetof(AfPkgState, au) == AF_AU_OFF, "au off");

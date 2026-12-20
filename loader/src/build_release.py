@@ -79,6 +79,10 @@ RESIDENT_PARTS = [
     (0x10368880, 0x10368880 + 10),  # wide-af hook
     (0x10368358, 0x10368358 + 10),  # wide-af hook
     (0x104394e0, 0x104394e0 + 10),  # wide-af hook
+    (0x101140fc, 0x101140fc + 16),  # wide-af pdaf hook
+    (0x101854da, 0x101854da + 12),  # wide-af desc hook
+    (0x100e8496, 0x100e8496 + 4),  # wide-af engset hook
+    (0x100e8b52, 0x100e8b52 + 4),  # wide-af engmsg hook
 ]
 
 

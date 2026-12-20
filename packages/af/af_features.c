@@ -25,7 +25,7 @@ _Static_assert(AF_WAKE_WORKER == AU_WAKE && AF_DISARM == AU_DISARM,
 
 typedef struct { AfCdHost host; AfCdState st; } AfCdBlock;
 _Static_assert(sizeof(AfCdBlock) <= 128, "cd block");
-_Static_assert(sizeof(AfTrk) <= 192, "trk block");
+_Static_assert(sizeof(AfTrk) <= 176, "trk block");
 static AfCdBlock *cd_of(AfPkgState *s) { return (AfCdBlock *)s->cd; }
 static AfTrk *trk_of(AfPkgState *s) { return (AfTrk *)s->trk; }
 
