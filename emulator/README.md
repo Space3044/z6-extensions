@@ -216,7 +216,7 @@ python3 scripts/menu_walk.py --eg /path/to/EG162080.BIN --label current \
 布局，长度区间分不清升级包与修改版固件，**官网升级包加此参数
 仍然不能用**，误给升级包的结果不在保证范围内。
 
-现行固件 `release-d5c35687`（34,815,510 字节，带字库尾巴，
+现行固件 `release-64bbcea1`（34,815,510 字节，带字库尾巴，
 大小与布局同基准版）按上述方式作为输入，`--language zh-CN`
 为简体中文菜单。
 虚拟卡只限无头脚本 `scripts/menu_walk.py`：同批功能包须经它

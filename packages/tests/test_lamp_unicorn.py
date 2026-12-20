@@ -80,7 +80,7 @@ def main():
         assert run.last_slot(294) == "ON", lang
     # scheme B full set: 8 daily rows in purpose order plus
     # DEMO last (9 rows, cap 10 -- probe room again), group
-    # ledger [3,6,2,5,6,3,8,0] (group 7 still free)
+    # ledger [3,6,2,5,7,3,8,0] (group 7 still free)
     names = ("AF", "DEMO", "GRID", "JOY", "LAMP", "PIXEL",
              "REMOTE", "SLOW", "SOUND")
     run, _ = t.check("scheme-b-full",
@@ -95,7 +95,7 @@ def main():
          "示范"], [run.last_slot(x) for x in host.LABEL_SLOTS[:9]]
     block = run.u32(t.m.OWN_PAGE_OBJ + 0x28) - 2496
     assert [run.u32(block + host.GROUP_CNT_OFF + 4 * i)
-            for i in range(8)] == [3, 6, 2, 5, 6, 3, 8, 0]
+            for i in range(8)] == [3, 6, 2, 5, 7, 3, 8, 0]
     # 长曝光 parent blank, GRID parent OFF (value slots 288/286)
     assert (run.last_slot(288) or "").strip() == ""
     assert run.last_slot(286) == "OFF"

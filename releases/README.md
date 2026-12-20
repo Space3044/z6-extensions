@@ -7,7 +7,7 @@
 [`../firmware/README.md`](../firmware/README.md)。本目录保留的
 是记录：批次说明、现行批次的 `release-manifest.json`（地址、大小、校验值、resident
 指纹）、`SHA256SUMS` 与 Noto OFL 许可证文本，供本地重建逐
-字节对照。`release-f2108f45` 为公开基准版：公开前的批次不在本目录保留目录，只在历史清单中留有记录；基准版及此后发布的批次均保留各自的批次目录，不因被新版取代而删除。现行批次目录与基准版目录并存。
+字节对照。`release-f2108f45` 为公开基准版：公开前的批次不在本目录保留目录，只在历史清单中留有记录；基准版及此后发布的批次均保留各自的批次目录，不因被新版取代而删除。现行批次目录与此前发布批次的目录并存。
 
 `loader-manifest.json` 不在仓库内：构建器把本地输出的绝对路径
 写进该文件，因此不纳入仓库，也不可能跨机器重现；每次构建都会
@@ -36,7 +36,7 @@
 固件批次一律命名为 `release-<文件哈希>`：哈希为该批
 `EG162080.BIN` 的 SHA-256 前八位（小写十六进制），记录目录
 与批次同名。名称中不加入功能词、日期或其他说明；批次组成写在本目录文档中。例如现行固件的 SHA-256 以
-`d5c35687` 开头，批次即 `release-d5c35687`。
+`64bbcea1` 开头，批次即 `release-64bbcea1`。
 
 同 resident 仅更新功能包、固件不变时，不产生新的固件批次，
 亦不另设副本目录；更新并入所属批次记录，该批组成以最新
@@ -44,18 +44,18 @@
 留档或中间更新（如有）方以日期与用途命名，并写明所属固件
 批次与 resident，不得使用固件批次命名。
 
-## 现行批次：release-d5c35687
+## 现行批次：release-64bbcea1
 
-`release-d5c35687`（2026-12-20，resident `0xdab468f7`）为现行
-批次，记录在 `release-d5c35687/`，
+`release-64bbcea1`（2026-12-21，resident `0x15377ee4`）为现行
+批次，记录在 `release-64bbcea1/`，
 批次说明见
-[`release-d5c35687/README.md`](release-d5c35687/README.md)。
+[`release-64bbcea1/README.md`](release-64bbcea1/README.md)。
 固件 `EG162080.BIN` 为 34,815,510 字节，SHA-256 为
-`d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`。
-组成：宿主固件（loader 与全部宿主接口，含网格 XMP 接触点与
-存储卡指示灯开关；菜单每包一行、日常八行，DEMO 最后共九行）
+`64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`。
+组成：宿主固件（loader 与全部宿主接口，含宽区域 AF(L) 侦测
+十六处接触点、网格 XMP 接触点与存储卡指示灯开关；菜单每包一行、日常八行，DEMO 最后共九行）
 与该批次九包 SLOW v8、SOUND v9、GRID v5、JOY v3、PIXEL v54、
-AF v16、REMOTE v11、LAMP v1、DEMO v4。其中 DEMO 仅以源码保留
+AF v24、REMOTE v11、LAMP v1、DEMO v4。其中 DEMO 仅以源码保留
 供开发者自行构建和研究，不进发布包或成品包，日常不要放卡；
 批次记录中的 DEMO 校验值只用于核对本地开发者构建。逐包功能见
 [`../packages/README.md`](../packages/README.md)。
@@ -66,12 +66,21 @@ AF v16、REMOTE v11、LAMP v1、DEMO v4。其中 DEMO 仅以源码保留
 直至名义 13.0 秒。`Z6\WL.LOG` 首行 `LOADER S=NN` 记录加载
 发生的检查次数（`NN` 为十六进制），名义等待为
 (N-1) × 100 毫秒，自回调起算，不是拨动开关的时刻。钩子审计
-为 54 处钩子加 28 处数据差异。GRID v5 裁切标记为生成时写入：
+为 70 处钩子加 28 处数据差异。GRID v5 裁切标记为生成时写入：
 固件包装原厂 `crd:` 结尾 append，包处理函数守卫齐全后追加
 372 字节 Adobe `crs:`，坐标读拍摄记录 CropArea 矩形；只标
 NEF、JPEG 不标，无任务与拍后改文件，连拍与拍完立刻关机保留。
 `grid_set` INIT 可注册。SOUND v9 含间隔自动静音，PIXEL v54 为
-统一取消（全按前半按忽略）。固件与包必须整批同用，不同批次
+统一取消（全按前半按忽略）。AF v24 含宽区域AF(L)侦测：拍照
+模式下宽区域 (L) 接入原厂主体侦测引擎，跟随原厂 a4 四档，
+只接受框中心在 L 框内的主体，取景显示主体框且对焦以框内
+主体为目标（无合格主体回原厂宽区域对焦），默认关、记卡，
+宽区域 (S) 与视频完全原厂；自动拍摄的主体条件认自动区域或
+开着侦测的宽 L（只认框内），宽 L 下目标区域即 L 框本身
+（值列 AF-L）。正式包无探针、
+不写卡上日志。取景灰度帧自固件搬入 AF 包（行为等价：同一
+验证链、双缓冲与运动参数；包不在或未上膛完全原厂，固件
+不再提供该接口），G 空洞指示灯宿主之前恢复为空。固件与包必须整批同用，不同批次
 的包以 `S=05` 拒绝。
 
 `NN` 的实际取值随机身、存储卡与每次开机而异，不构成对开机
@@ -89,7 +98,7 @@ NEF、JPEG 不标，无任务与拍后改文件，连拍与拍完立刻关机保
 1. 备好原厂 `Z_6_0380.bin` 并核对校验值。恢复路径只有一条：
    刷回原厂。
 2. 按 [`../firmware/README.md`](../firmware/README.md) 构建，
-   与 `release-d5c35687/SHA256SUMS` 对照（`loader-manifest.json`
+   与 `release-64bbcea1/SHA256SUMS` 对照（`loader-manifest.json`
    一行除外）。不符先查明原因，不要直接刷入。
 3. `EG162080.BIN` 放存储卡根目录，按相机正常升级流程刷入；
    电池充足，中途不断电不拔卡；升级器报错即停，不要反复刷。
@@ -136,8 +145,9 @@ REMOTE 开启期间维持原厂蓝牙认证放行，约定触发帧在源码中
 | `AGENTS.md` | 面向自动化工具的英文规则 | 文档，无需执行 |
 | `HISTORY.md` | 批次清单留档 | 文档，无需执行 |
 | `.gitignore` | 排除产物二进制与本地 loader 清单 | 由 git 读取 |
-| `release-d5c35687/README.md` | 现行批说明：本批内容、开机路径与首测注意、`S=NN` 换算、回退与恢复 | 文档，无需执行 |
-| `release-d5c35687/release-manifest.json` | 现行批清单：校验值、resident、字库参数 | 与本地构建的清单对照 |
-| `release-d5c35687/SHA256SUMS` | 现行批全部文件校验值 | `sha256sum -c` 或逐行对照（loader 清单一行除外） |
-| `release-d5c35687/OFL-Noto-CJK.txt` | 字库尾巴的 Noto OFL 许可证 | 文档，无需执行 |
+| `release-64bbcea1/README.md` | 现行批说明：本批内容、开机路径与首测注意、`S=NN` 换算、回退与恢复 | 文档，无需执行 |
+| `release-64bbcea1/release-manifest.json` | 现行批清单：校验值、resident、字库参数 | 与本地构建的清单对照 |
+| `release-64bbcea1/SHA256SUMS` | 现行批全部文件校验值 | `sha256sum -c` 或逐行对照（loader 清单一行除外） |
+| `release-64bbcea1/OFL-Noto-CJK.txt` | 字库尾巴的 Noto OFL 许可证 | 文档，无需执行 |
+| `release-d5c35687/` | 上一批次记录目录（说明、清单、校验值、OFL） | 文档，无需执行 |
 | `release-f2108f45/` | 公开基准版记录目录（说明、清单、校验值、OFL） | 文档，无需执行 |

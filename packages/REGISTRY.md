@@ -27,16 +27,13 @@
 | `0x1A` | HUD 宿主 | 横幅超时 | 是 | `EXT/loader/src/hud_host.py:570` |
 | `0x1D` | 探针公用槽 | LVPRB（当前探针）。同一张卡只放一个探针 | 是 | 仓库外探针 LVPRB（源码不在本仓库） |
 | `0x1E` | AF | 常驻链 | 是 | `EXT/packages/af/af_pkg.py:198` |
-| `0x26` | REMOTE | 常驻轮询，INIT 起占用；v11（现行批 `release-d5c35687`）OFF 闲置 500 ms、在途／ON 恒 100 ms（ON 100 ms 为原厂状态机采样语义，不缩短）。旧 AUTO 已退役，不得再放入存储卡使用 | 是 | `EXT/packages/remote/remote_pkg.py:109` |
+| `0x26` | REMOTE | 常驻轮询，INIT 起占用；v11（现行批 `release-64bbcea1`）OFF 闲置 500 ms、在途／ON 恒 100 ms（ON 100 ms 为原厂状态机采样语义，不缩短）。旧 AUTO 已退役，不得再放入存储卡使用 | 是 | `EXT/packages/remote/remote_pkg.py:109` |
 
 survive 指启动后打了进出菜单 clear-all 不清除的标记；「—」表示
 本文件未登记该属性，以源码为准。
 
 不使用定时器的组件：GRID（裁切标记为固件 XMP 接触点的生成时处理函数，无任务）、JOY、LAMP、DEMO、SOUND 功能包（后台解码为事件唤醒任务 `Z6SNDLD`；v9 另有间隔拍摄轮询任务 `Z6SNDIV`，开关开 500 ms／关 1 s 睡眠循环，无定时器），以及菜单、
-input、toplcd、grid、lamp 存储卡指示灯、lv 取景灰度帧宿主（纯拉取，
-轮询节奏由消费者自备——已有链或自建任务；识别 RAM 关联槽
-七个由该宿主独占仲裁，
-探针 LVPRB 与其消费者不得同时装钩）。
+input、toplcd、grid、lamp 存储卡指示灯、wide_af 宽 L 宿主（十六处接触点分派，单注册者为 AF，零定时器/任务/锁）、AF 包内取景灰度帧（纯拉取，轮询节奏用 AF 自己的链；识别 RAM 关联槽七个由 AF 独占，其他包不得换槽或第二次占用，探针 LVPRB 不得与 AF 运动同时装钩）。
 
 退役警告：`0x18` 为原厂在用槽，不得占用，也不得沿用旧代码的写法。
 
@@ -83,12 +80,12 @@ input、toplcd、grid、lamp 存储卡指示灯、lv 取景灰度帧宿主（纯
 | 1 | GRID 画幅与辅助线（六行，含裁切标记 order 350） |
 | 2 | SLOW 长曝光（扩展曝光、肩屏倒计时） |
 | 3 | PIXEL |
-| 4 | AF 父页（对焦扩展六行） |
+| 4 | AF 父页（对焦扩展七行，含宽区域AF(L)侦测） |
 | 5 | AF 嵌套页：陷阱对焦（三行，经 `menu_sub_open` 到达，无主入口） |
 | 6 | AF 嵌套页：自动拍摄（八行，经 `menu_sub_open` 到达，无主入口） |
 | 7 | 空 |
 
-组计数经全套测试为 `[3,6,2,5,6,3,8,0]`（Unicorn）。
+组计数经全套测试为 `[3,6,2,5,7,3,8,0]`（Unicorn）。
 
 ### 菜单 order_key
 

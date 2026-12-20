@@ -50,7 +50,7 @@ the same change.
   length interval cannot tell an upgrade package from a MAIN-layout
   image: `--allow-modified-firmware` is the operator's assertion of MAIN
   layout, and **upgrade packages still cannot be used**. The current
-  `release-d5c35687` `EG162080.BIN` (34,815,510 bytes, 1,312,668-byte
+  `release-64bbcea1` `EG162080.BIN` (34,815,510 bytes, 1,312,668-byte
   font tail; same size and layout as the baseline, whose emulator
   boot was observed) is the current input shape for same-batch
   packages from a virtual card with the Simplified Chinese menu. The virtual card

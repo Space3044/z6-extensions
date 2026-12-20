@@ -8,7 +8,8 @@ the builder embeds an absolute local path in it. The repository is not
 git-initialised; .gitignore here states what a future commit must
 exclude, and nothing is committed, pushed or published without
 maintainer approval. Kept here as record: README.md (current
-batch, flashing, risk), this file, .gitignore, release-f2108f45/ (public baseline) and release-d5c35687/
+batch, flashing, risk), this file, .gitignore, release-f2108f45/ (public baseline), release-d5c35687/ and
+release-64bbcea1/
 (current, each with its own README.md; binaries and
 loader-manifest.json may exist locally and stay excluded), and
 HISTORY.md. release-f2108f45 is the public baseline: batches
@@ -17,16 +18,16 @@ entries in the history list, while batches published after the
 baseline keep their directories here. Flash only the current batch;
 a superseded batch is not a rollback offer; recovery is stock.
 
-Current batch: release-d5c35687 (2026-12-20, resident
-0xdab468f7, release-d5c35687/; EG162080.BIN 34,815,510 bytes,
-SHA-256 d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548).
-**Untested on camera.** Boot wait: no fixed delay, 100 ms polling
+Current batch: release-64bbcea1 (2026-12-21, resident
+0x15377ee4, release-64bbcea1/; EG162080.BIN 34,815,510 bytes,
+SHA-256 64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c).
+Boot wait: no fixed delay, 100 ms polling
 up to 131 checks, first 50 requiring the stock UI gate
 (0xC181F930) plus card ready, from check 51 (nominal 5.0 s) card
 only, to a nominal 13.0 s; WL.LOG first line `LOADER S=NN` is the
 check count in hex, nominal wait (N-1) x 100 ms from the callback.
-Hooks: 54 + 28 data differences. Packages: SLOW v8, SOUND v9,
-GRID v5, JOY v3, PIXEL v54, AF v16, REMOTE v11, LAMP v1, DEMO v4.
+Hooks: 70 + 28 data differences. Packages: SLOW v8, SOUND v9,
+GRID v5, JOY v3, PIXEL v54, AF v24, REMOTE v11, LAMP v1, DEMO v4.
 DEMO is source-only developer material: never include it in a
 release or finished-user bundle, and do not instruct daily users
 to put it on the card; its batch checksum is only for verifying a
@@ -38,9 +39,24 @@ CropArea rectangle -- NEF only, JPEG unmarked, no task or file
 rewrite, bursts and immediate power-off keep it. grid_set is
 INIT-usable via toplcd tl_block. SOUND v9 adds the interval mute
 task; PIXEL v54 unifies cancel (half press ignored before the
-first full press). Six packages differ from the baseline only in
-the header resident word. Extreme IPTC packets and in-camera
-rating/processing of marked files are real-camera test items.
+first full press). AF v24 adds wide-area AF (L) detection:
+sixteen photo-only firmware sites (H cave host) feed the stock
+subject engine into wide-area (L), following stock a4, in-box
+subjects only, default OFF and persisted; focus follows the
+in-box subject (three stock area gates -- PDAF window route,
+descriptor subject block, engine mode word -- restored to the
+subject path only for a qualified in-box subject, mode word
+restored before the result message; no qualified subject = stock
+wide-area focus, no hysteresis); wide (S) and video are stock,
+switch off or package absent replays stock at every site.
+Auto capture accepts auto-area or detection-on wide (L)
+(in-box only), with the L box itself as the target area (AF-L). The
+release AF package carries no probe and writes no card log.
+The live-view grey-frame access moved from the firmware G
+cave into the AF package (same ABI, validation chain and
+motion parameters; stock when the package is absent or
+disarmed; no firmware lv API). The other eight packages are
+unchanged apart from the batch stamp.
 NN varies by body, card and boot and guarantees no particular
 wait; loading is not function acceptance, and first use tests one
 package at a time. Never present loading, simulator output or an

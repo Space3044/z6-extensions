@@ -60,12 +60,29 @@ RESIDENT_PARTS = [
     (0x1115B632, 0x1115BF28),   # D cave slow main table/frags
     (0x111F9896, 0x111FA18C),   # E cave pair table/HUD frag
     (0x111E24B6, 0x111E2DB0),   # F cave HUD host
-    (0x11210C76, 0x11211570),   # G cave lv + lamp hosts
+    (0x11210C76, 0x11211570),   # G cave lamp host
     (0x101B63E6, 0x101B63E6 + 18),  # input hook
     (0x102F435A, 0x102F435A + 4),   # HUD commit hook
     (0x102973BE, 0x102973BE + 4),   # HUD traverse hook
     (0x101E5352, 0x101E5352 + 4),   # access-lamp light-on hook
     (0x10194902, 0x10194902 + 4),  # grid xmp crd closing hook
+    (0x111CB0D6, 0x111CB9D0),  # H cave wide-af host
+    (0x10073b82, 0x10073b82 + 4),  # wide-af hook
+    (0x10073e1a, 0x10073e1a + 4),  # wide-af hook
+    (0x100b9162, 0x100b9162 + 4),  # wide-af hook
+    (0x100bb492, 0x100bb492 + 4),  # wide-af hook
+    (0x100bb560, 0x100bb560 + 4),  # wide-af hook
+    (0x1016a3b6, 0x1016a3b6 + 12),  # wide-af hook
+    (0x1016a606, 0x1016a606 + 12),  # wide-af hook
+    (0x1016b7dc, 0x1016b7dc + 14),  # wide-af hook
+    (0x1016e59c, 0x1016e59c + 10),  # wide-af hook
+    (0x10368880, 0x10368880 + 10),  # wide-af hook
+    (0x10368358, 0x10368358 + 10),  # wide-af hook
+    (0x104394e0, 0x104394e0 + 10),  # wide-af hook
+    (0x101140fc, 0x101140fc + 16),  # wide-af pdaf hook
+    (0x101854da, 0x101854da + 12),  # wide-af desc hook
+    (0x100e8496, 0x100e8496 + 4),  # wide-af engset hook
+    (0x100e8b52, 0x100e8b52 + 4),  # wide-af engmsg hook
 ]
 
 

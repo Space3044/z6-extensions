@@ -175,6 +175,43 @@ SITES = [
     # to +4 (stock overflow check).  No package = stock text.
     (0x10194902, 4, "bl->grid xmp wrap, stock append then "
      "optional xmp_fn, pop pc", None),
+    # Wide-area AF (L) host (2026-12-20, wide_af_host.py):
+    # twelve mid-function sites -> H-cave stubs (CV five via
+    # C-cave literal veneers, AF four in-place literals,
+    # display three b.w).  No package/off/bad magic/video =
+    # stock replay with literal resumes; preview/frame also
+    # supply a NULL build stack argument stock ignores;
+    # outline replays into the stock blx r4.  The video
+    # window-size site 0x100b759a is deliberately unhooked.
+    (0x10073B82, 4, "b.w wide animal, replay cmp r0,#6", 0x10073B86),
+    (0x10073E1A, 4, "b.w wide submit, blx stock submit", 0x10073E1E),
+    (0x100B9162, 4, "b.w wide detwin, blx stock window", 0x100B9166),
+    (0x100BB492, 4, "b.w wide keep, replay cmp r5,#6", 0x100BB496),
+    (0x100BB560, 4, "b.w wide route, replay cmp r0,#6", 0x100BB564),
+    (0x1016A3B6, 12, "ldr pc lit wide select, replay ldrb/"
+     "mov sl lit/mov fp", 0x1016A3C2),
+    (0x1016A606, 12, "ldr pc lit wide preview, stock args + "
+     "NULL stack rectangle, blx build", 0x1016A612),
+    (0x1016B7DC, 14, "ldr pc lit wide frame, stock args + "
+     "NULL stack rectangle, blx build", 0x1016B7EA),
+    (0x1016E59C, 10, "ldr pc lit wide publish, replay cmp/"
+     "area result", 0x1016E5A6),
+    (0x10368880, 10, "b.w wide dispmode, replay push/ldrb/"
+     "movs/cmp r1,#7 last", 0x1036888A),
+    (0x10368358, 10, "b.w wide disppos, replay ldr/ldrb/cmp",
+     0x10368362),
+    (0x104394E0, 10, "b.w wide outline, replay four moves "
+     "into stock blx r4", 0x104394EA),
+    (0x101140FC, 16, "ldr pc lit wide pdaf, replay args + "
+     "blx stock setup; in-ROI subject keeps r7=1", 0x1011410C),
+    (0x101854DA, 12, "ldr pc lit wide desc, replay cmp area,#6 "
+     "subject filler/clear +0x178", 0x101854E6),
+    (0x100E8496, 4, "b.w wide engset (engine prepare BL), "
+     "replay blx stock prepare; adapter may write engine "
+     "mode 4 for a wide-L subject", 0x100E849A),
+    (0x100E8B52, 4, "b.w wide engmsg, replay two loads before "
+     "the result message reads the mode word; adapter "
+     "restores 3", 0x100E8B56),
     # 2026-12-15 video dropped by user: diag4 hooks removed
     # (six sites back to stock bytes, verified in
     # build_loader); zebra NOPs are true NOP halfwords
@@ -205,7 +242,8 @@ CAVES = [(0x1002D884, 0x10030000), (0x10D30840, 0x10D32C00),
          (0x1115B632, 0x1115BF28),  # D cave main+preset+clamp+trig
          (0x111F9896, 0x111FA18C),  # E cave pair table
          (0x111E24B6, 0x111E2DB0),  # F cave hud host
-         (0x11210C76, 0x11211570)]  # G cave lv + lamp hosts
+         (0x11210C76, 0x11211570),  # G cave lamp host
+         (0x111CB0D6, 0x111CB9D0)]  # H cave wide-af host
 
 
 def dis(buf, addr, n):

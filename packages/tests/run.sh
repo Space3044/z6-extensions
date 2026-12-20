@@ -24,7 +24,7 @@ RESIDENT=$("$PY" -c 'import json,sys; print(hex(json.load(open(sys.argv[1]))["re
 for t in test_grid_unicorn test_grid_xmp_unicorn test_sound_unicorn \
          test_sound_interval_unicorn test_toplcd_unicorn \
          test_multi_unicorn test_hud_v2_unicorn test_af_unicorn \
-         test_af_menu_integration test_remote_unicorn \
+         test_af_menu_integration test_wide_unicorn test_remote_unicorn \
          test_lamp_unicorn test_pixel_unicorn; do
     echo "== $t"
     "$PY" "$t.py"
@@ -35,7 +35,7 @@ trap 'rm -rf "$TMP"' EXIT
 cc -Wall -O1 -I../pixel -o "$TMP/test_cal_host" \
     test_cal_host.c ../pixel/cal_core.c -lm
 "$TMP/test_cal_host"
-for t in test_af_host test_auto_host test_motion_host; do
+for t in test_af_host test_auto_host test_motion_host test_wide_host; do
     echo "== $t (C)"
     cc -Wall -Wextra -Werror -O1 -I../af -o "$TMP/$t" "$t.c"
     "$TMP/$t"

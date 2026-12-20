@@ -43,8 +43,9 @@ setter.  No timer, no task, no polling, no own lighting.
     boot would mean firmware-default off, which would change
     stock behaviour with no package present.
 
-Placement: host body in the G-cave tail after the lv host
-(0x11211440; lv ends 0x1121143c, cave last word stays zero).
+Placement: host body in the G-cave tail
+(0x11211440; cave last word stays zero; the lv host that
+preceded it moved into the AF package 2026-12-20).
 The hook site is 0x102c0ea away, past Thumb b.w range, so a
 10-byte long-jump stub sits in the B-cave margin between the
 event-bus wrapper and stable_write (0x10d3288c, 72B margin,
@@ -74,7 +75,7 @@ AF_ASSIST = (0x101E5302, 0x101E5308)   # untouched
 UPDATE_LR = 0x10274E89          # BL 0x10274e84 + 4, Thumb bit set
 STUB = 0x10D3288C               # B-cave margin, event wrap..stable
 STUB_BUDGET = 12
-BASE = 0x11211440               # G-cave tail after the lv host
+BASE = 0x11211440               # G-cave tail
 END = 0x1121156C                # cave end - 4 (last word zero)
 SET = BASE
 WRAP = BASE + 4

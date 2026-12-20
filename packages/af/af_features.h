@@ -31,7 +31,9 @@ typedef unsigned u32;
 #define AF_SW_DISTANCE 0x2u   /* 对焦距离显示 */
 #define AF_SW_HANDOFF  0x4u   /* 3D 跟踪主体交接 */
 #define AF_SW_AFC      0x8u   /* AF-C 增强 */
-#define AF_SW_ALL      0xFu
+#define AF_SW_WIDEL    0x20u  /* 宽区域 AF (L) 侦测 (AF.CFG byte15;
+                                 0x10 永久留空 -- 行编码模式位) */
+#define AF_SW_ALL      0x2Fu
 
 /* 宿主地址表: 胶水在 INIT 按 loader-manifest.json 填, 已 |1
  * (Thumb), 直接当函数指针调. 固件宿主地址不许写死在 C 里;
@@ -81,8 +83,8 @@ typedef struct {
   u32 hud_hold_until;         /* 自动快门提示后距离让行截止 (同 token) */
   u32 pad_hdr[3];
   u8 cd[128];                 /* A 线 AfCdBlock */
-  u8 trk[192];                /* B 线 AfTrk */
-  u8 pad_au[48];
+  u8 trk[176];                /* B 线 AfTrk */
+  u8 pad_au[64];   /* 宽 L 适配器表 16 字 */
   AuState au;                 /* 自动快门 (头三字完成回调写) */
 } AfPkgState;
 _Static_assert(__builtin_offsetof(AfPkgState, au) == AF_AU_OFF, "au off");

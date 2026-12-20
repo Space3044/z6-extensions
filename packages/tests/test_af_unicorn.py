@@ -53,8 +53,14 @@ REG = int(_MAN["menu_host"]["register"], 16)
 REG_SUB = int(_MAN["menu_host"]["register_sub"], 16)
 SUB_OPEN = int(_MAN["menu_host"]["sub_open"], 16)
 CHOICE_OPEN = int(_MAN["menu_host"]["choice_open"], 16)
-LV = {k: int(_MAN["lv_frame"][k], 16) for k in
-      ("acquire", "release", "frame", "frame_done", "stats", "version")}
+WIDE_SET = int(_MAN["wide_af"]["set"], 16)
+# 取景灰度帧已搬入 AF 包 (af_lv.c.inc): 真包换七个 RAM 槽,
+# 测试合成识别 job 喂槽里的钩子, 只 mock 原厂关联函数
+LV_SLOTS = (0xC18BA410, 0xC18BA8F8, 0xC18BB74C, 0xC18BB010,
+            0xC18BBD28, 0xC18BC94C, 0xC18BC210)
+LV_DESCS = (0xC18BA89C, 0xC18BAFB4, 0xC18BBCCC, 0xC18BB6CC,
+            0xC18BC1B4, 0xC18BCECC, 0xC18BC8CC)
+LV_STOCK = 0x100B9469
 HUD = {k: int(_MAN["hud"][k], 16)
        for k in ("show", "update", "clear", "version", "state")}
 PKG = Path(os.environ.get("AF_PATCH", PKGS / "AF.PATCH"))
@@ -95,7 +101,7 @@ def load_pkg(expect_resident=_RES):
     assert struct.unpack_from("<I", secs[3])[0] == 0        # 零 EDITS
     assert struct.unpack_from("<II", secs[4]) == (1, 0)     # INIT @0
     pkg_id, ver = struct.unpack_from("<II", secs[5])
-    assert (pkg_id, ver) == (0x41463031, 16)
+    assert (pkg_id, ver) == (0x41463031, 24)
     assert secs[5][20:36].split(b"\0")[0] == b"AF"
     tail = bytearray(secs[1])
     n, = struct.unpack_from("<I", secs[2])
@@ -134,10 +140,9 @@ class Sim:
         self.settings, self.releases, self.release_ret = {}, [], 0
         self.edges, self.key_shots, self.ev = [], 0, {}
         self.heap = 0xC3200000
-        self.lv = None            # cfg tuple; None = 无消费者
         self.lv_scene = None      # (t0, x0, vx) 384 系亮块
-        self.lv_last, self.lv_held, self.lv_n = -1, None, 0
-        self.lv_rc = 0
+        self.lv_last, self.lv_stock_calls = -1, 0
+        self.wide = None
         uc = self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         uc.mem_map(0x10000000, 0x02000000)
         uc.mem_map(0xC1000000, 0x02000000)  # 任务模板只读
@@ -165,12 +170,8 @@ class Sim:
             HUD["show"]: self.m_hud_show,
             HUD["clear"]: self.m_hud_clear,
             HUD["state"]: lambda: 0,
-            LV["acquire"]: self.m_lv_acquire,
-            LV["release"]: self.m_lv_release,
-            LV["frame"]: self.m_lv_frame,
-            LV["frame_done"]: self.m_lv_done,
-            LV["stats"]: self.m_lv_stats,
-            LV["version"]: lambda: 1,
+            0x100B9468: self.m_lv_stock,
+            WIDE_SET: self.m_wide_set,
             0x10076288: self.m_request, 0x10298BE0: self.m_exit,
             0x1027DC06: self.m_lseek,
             0x10409234: lambda: self.settings.get(self.reg(0), 0),
@@ -180,6 +181,9 @@ class Sim:
             0x10402598: lambda: self.calls.append(
                 ("menu_post", self.reg(0), self.reg(1))) or 0,
         }
+        for i, (sl, de) in enumerate(zip(LV_SLOTS, LV_DESCS)):
+            self.w32(sl, LV_STOCK); self.w32(de + 4, 0x200 + i)
+        self.w32(0x100B9468, 0x6841B510)   # 原厂关联序言
         # 原厂样式表初值 (探针真机核对的 22 格 + 其余哨兵)
         for i in range(17 * 9):
             self.uc.mem_write(0xC181B860 + (i // 9) * 18 + (i % 9) * 2,
@@ -207,12 +211,13 @@ class Sim:
         return self.r32(self.state + 0xC)
 
     def mode(self):
-        return self.r32(self.state + 0x2E8)
+        return self.r32(self.state + 0x308)
 
     def _write(self, uc, access, addr, size, value, data):
         if not (0xC3000000 <= addr < 0xC3400000
                 or 0xC181B860 <= addr < 0xC181B860 + 306
-                or addr == 0xC18D1E08):
+                or addr == 0xC18D1E08 or addr in LV_SLOTS
+                or addr == 0xC21838D0):  # 宽 L 引擎模式字 (engset/engmsg)
             self.bad_writes.append((hex(addr), size, hex(value)))
 
     def _code(self, uc, addr, size, data):
@@ -337,7 +342,7 @@ class Sim:
         assert self.reg(1) & 1
         if self.release_ret:
             return self.release_ret
-        c = self.state + 0x2FC + 448   # AuState 头 (AF_AU_OFF)
+        c = self.state + 0x31C + 448   # AuState 头 (AF_AU_OFF)
         self.w32(c + 4, 0x04100038); self.w32(c + 8, 0); self.w32(c, 1)
         return 0
 
@@ -407,61 +412,50 @@ class Sim:
         self.heap += (self.reg(0) + 63) & ~63
         return p
 
-    # 假 lv_* 宿主 (真 manifest 地址; 合同最小形态, 同
-    # test_fake_lv.h): step4 相位 (0,0) 进包双缓冲, 只给新帧
-    def m_lv_acquire(self):
-        c = struct.unpack("<8I", bytes(self.uc.mem_read(self.reg(0), 32)))
-        self.calls.append(("lv_acquire", c))
-        if self.lv_rc:
-            return self.lv_rc
-        assert self.lv is None and c[0] == 32 | 1 << 16 and c[1]
-        assert c[3] == c[2] + c[4] and c[4:] == (6144, 4, 1, 0), c
-        self.lv, self.lv_last, self.lv_held, self.lv_n = c, -1, None, 0
-        return 0
+    # 真包内 LV: 槽指向包钩子即已 acquire; 合成 job 喂钩子
+    @property
+    def lv(self):
+        return self.r32(LV_SLOTS[0]) if self.r32(LV_SLOTS[0]) != LV_STOCK else None
 
-    def m_lv_release(self):
-        assert self.lv and self.reg(0) == self.lv[1]
-        self.lv, self.lv_held = None, None
-        self.calls.append(("lv_release",))
-        return 0
+    def m_lv_stock(self):
+        self.lv_stock_calls += 1
+        return 7
 
-    def m_lv_frame(self):
-        if not self.lv or self.lv_scene is None or self.lv_held is not None:
-            return 1
+    def lv_inject(self, bad=False):
+        hook = self.lv
+        if hook is None or (self.lv_scene is None and not bad):
+            return
         seq = self.time // 33
-        if seq == self.lv_last:
-            return 1
-        self.lv_last, self.lv_n = seq, self.lv_n + 1
-        t0, x0, vx = self.lv_scene
+        if not bad and seq == self.lv_last:
+            return
+        self.lv_last = seq
+        JOB, FRAME, FDESC, IMG = 0xC3400000, 0xC3410000, 0xC3411000, 0xC3420000
+        t0, x0, vx = self.lv_scene or (self.time, 32, 0)
         x = x0 + vx * max(0, seq * 33 - t0) // 1000
         img = bytearray([40]) * (384 * 256)
         for j in range(96, 160):
             for i in range(max(0, x), min(384, x + 64)):
                 img[j * 384 + i] = 230
-        b = self.lv_n & 1
-        self.lv_held = b
-        self.uc.mem_write(self.lv[2 + b], bytes(
-            img[y * 4 * 384 + xx * 4] for y in range(64)
-            for xx in range(96)))
-        self.uc.mem_write(self.reg(1), struct.pack(
-            "<13I", 52 | 1 << 16, seq, 0, 0x200, 384 | 256 << 16,
-            96 | 64 << 16, 4 | 384 << 16, 0, 0, 0, 1, 0, self.lv[2 + b]))
-        return 0
-
-    def m_lv_done(self):
-        assert self.lv_held is not None
-        self.lv_held = None
-        return 0
-
-    def m_lv_stats(self):
-        if not self.lv:
-            return 1
-        self.uc.mem_write(self.reg(1), struct.pack(
-            "<8I", 32 | 1 << 16, self.lv_n, self.lv_n, 0, 0, 0, 1, 1))
-        return 0
+        self.uc.mem_write(IMG, bytes(img))
+        for a in (JOB, FRAME, FDESC):
+            self.uc.mem_write(a, bytes(0x400))
+        self.w32(JOB, seq); self.w32(JOB + 0x0C, LV_DESCS[0])
+        self.w32(JOB + 0x1C, 0x20); self.w32(JOB + 0x180, FRAME)
+        self.w32(JOB + 0xDC, IMG); self.w32(JOB + 0x90, seq * 33369)
+        self.w16(JOB + 0xAC, 384); self.w16(JOB + 0xBA, 384)
+        self.w16(JOB + 0xBC, 256)
+        self.w32(FRAME + 8, seq + (1 if bad else 0))
+        self.w32(FRAME + 0x74, FDESC); self.w32(FRAME + 0x138, 4)
+        self.w32(FDESC + 0x44, IMG); self.w32(0xC2528C58, FRAME)
+        assert self.call(hook & ~1, JOB) == 7, "钩子恒返回原厂值"
 
     def m_event(self):
         self.w32(self.reg(0), 0x1111)
+        return 0
+
+    def m_wide_set(self):
+        self.calls.append(("wide_set", self.reg(0), self.reg(1)))
+        self.wide = (self.reg(0), self.reg(1))
         return 0
 
     def m_task(self):
@@ -477,12 +471,12 @@ class Sim:
         self.value_fn, self.action_fn = d[4] & ~1, d[5] & ~1
         assert d[6] == 0 and d[7] == self.state
         assert self.r32(self.state) == 0x5A364141        # 'Z6AA' (v12)
-        assert len(self.sub_raw) == 17, self.calls  # 六+三+八
+        assert len(self.sub_raw) == 18, self.calls  # 七+三+八
         assert [self.r32(self.state + 0x60 + 4 * i)
-                for i in range(17)] == [0] * 17
+                for i in range(18)] == [0] * 18
         assert self.mode() == 0, "开机恒关"
         self.subs = []
-        _plan = [(4, 100 * (i + 1)) for i in range(6)] + \
+        _plan = [(4, 100 * (i + 1)) for i in range(7)] + \
             [(5, 100 * (i + 1)) for i in range(3)] + \
             [(6, 100 * (i + 1)) for i in range(8)]
         for i, raw in enumerate(self.sub_raw):
@@ -532,7 +526,7 @@ class Sim:
         # 点多值行: 必须调宿主 choice_open 一次, 描述符 32B
         # {size|ver, 本行双语标题表, 五函数, ctx=状态}, 设置不动
         self.settings[0x1100] = lang
-        _before = (bytes(self.uc.mem_read(self.state + 0x2F0, 9)),
+        _before = (bytes(self.uc.mem_read(self.state + 0x310, 9)),
                    dict(self.files), self.mode())
         self.choice_ptr = None
         assert self.toggle(i) == 0
@@ -543,7 +537,7 @@ class Sim:
         assert d[7] == self.state
         for fn in d[2:7]:
             assert fn & 1 and BASE <= (fn & ~1) < BASE + self.tail_len
-        assert (bytes(self.uc.mem_read(self.state + 0x2F0, 9)),
+        assert (bytes(self.uc.mem_read(self.state + 0x310, 9)),
                 self.files, self.mode()) == _before, "打开列表不许改设置"
         self.choice = d
         return d
@@ -564,6 +558,7 @@ class Sim:
         cb = self.timer[2] & ~1
         self.timer = None                    # 分发器调前停槽
         self.time += dt
+        self.lv_inject()                     # 识别 job 先于 tick
         self.call(cb)
 
     def run(self, ms):
@@ -576,11 +571,12 @@ class Sim:
 
 
 DFLT = [0, 0, 1, 0, 2, 0, 2, 2, 0]  # byte0 持续检测默认
-def cfg_bytes(sw, ver=2, magic=b"Z6AF", setts=None):
+def cfg_bytes(sw, ver=2, magic=b"Z6AF", setts=None, wide=0):
     b = bytearray(20)
     b[:4] = magic
     b[4], b[5] = sw, ver
     b[6:15] = bytes(DFLT if setts is None else setts)
+    b[15] = wide
     c = crc16(bytes(b[:18]))
     b[18], b[19] = c >> 8, c & 0xFF
     return bytes(b)
@@ -615,31 +611,39 @@ def main():
     # 方式 8 陷阱张数, 9 自动开关 10 主体 11 运动 12 速度
     # 13 区域 14 张数 15 间隔 16 未合焦
     ZH = ["手动对焦距离显示", "AF-C 对焦框绿色", "AF-C 增强",
-          "3D 跟踪", "陷阱对焦", "自动拍摄",
+          "3D 跟踪", "宽区域AF(L)侦测", "陷阱对焦", "自动拍摄",
           "开关", "启动方式", "连拍张数",
           "开关", "主体检测", "运动", "运动速度",
           "目标区域", "连拍张数", "触发间隔", "未合焦时"]
     EN = ["MF distance display", "Green AF-C points",
-          "AF-C enhancement", "3D tracking", "Trap focus",
+          "AF-C enhancement", "3D tracking",
+          "Wide-area AF L detection", "Trap focus",
           "Auto capture",
           "Enable", "Start method", "Shots per trigger",
           "Enable", "Subject detection", "Motion",
           "Motion speed", "Target area", "Shots per trigger",
           "Trigger interval", "If not in focus"]
-    assert [s.labels(i) for i in range(17)] == list(zip(ZH, EN))
+    assert [s.labels(i) for i in range(18)] == list(zip(ZH, EN))
     assert all(len(e) <= 24 for e in EN + ["Focus extensions"])
     _tab = struct.unpack("<IHHIIIIII", s.desc)[3]
     assert [bytes(s.uc.mem_read(s.r32(_tab + 4 * k), 64))
             .decode("utf-16-le").split("\0")[0]
             for k in range(2)] == ["对焦扩展", "Focus extensions"]
     # 默认: 四常开 ON, 陷阱/自动 OFF
-    DVALS = ["ON", "ON", "ON", "ON", "OFF", "OFF", "OFF", "AUTO",
+    DVALS = ["ON", "ON", "ON", "ON", "OFF", "OFF", "OFF", "OFF", "AUTO",
              "1", "OFF", "1", "OFF", "3", "FULL", "3", "5s", "SKIP"]
     assert s.switch_values() == DVALS, s.switch_values()
+    # v18 目标区域行 (14): 宽 L 下值槽 AF-L (菜单档不生效),
+    # 切回自动区域照常显示档位; 值槽最多 4 字符
+    s.w8(0xC1F973EC + 0x44, 4)
+    assert s.switch_values()[14] == "AF-L", s.switch_values()
+    s.w8(0xC1F973EC + 0x44, 6)
+    assert s.switch_values()[14] == "FULL"
+    s.w8(0xC1F973EC + 0x44, 0)
     # 入口只调 menu_sub_open (组 5/6 + 入口行标签表作标题), 不上膛
-    s.calls.clear(); s.toggle(4); s.toggle(5)
-    assert s.calls == [("sub_open", 5, s.subs[4][3]),
-                       ("sub_open", 6, s.subs[5][3])], s.calls
+    s.calls.clear(); s.toggle(5); s.toggle(6)
+    assert s.calls == [("sub_open", 5, s.subs[5][3]),
+                       ("sub_open", 6, s.subs[6][3])], s.calls
     assert s.mode() == 0 and CFG not in s.files
     for idx, bit in ((0, 0x2), (1, 0x1), (2, 0x8), (3, 0x4)):
         assert s.toggle(idx) == 0            # 关这一项
@@ -650,6 +654,22 @@ def main():
         assert s.mode() == 0
         s.toggle(idx)                        # 开回
         assert s.sw() == 0xF and s.files[CFG] == cfg_bytes(0xF)
+    # 宽 L (行 4, 位 0x20): 默认 OFF, INIT 已注册表 (关态),
+    # 表 16 项全带 Thumb 位落包内; 拨 ON 落盘 byte15=1 且 byte4
+    # 不动, 下一 tick 经宿主 setter 发布; 拨回 OFF byte15=0.
+    assert s.wide is not None and s.wide[1] == 0
+    _tab = [s.r32(s.wide[0] + 4 * i) for i in range(16)]
+    assert all(x & 1 and BASE <= (x & ~1) < BASE + s.tail_len
+               for x in _tab) and len(set(_tab)) == 16, _tab
+    assert b"WIDEL" not in PKG.read_bytes() and b".LOG" not in PKG.read_bytes(), "正式包无探针无日志"
+    s.toggle(4)
+    assert s.sw() == 0x2F and s.files[CFG] == cfg_bytes(0xF, wide=1)
+    assert s.switch_values()[4] == "ON"
+    s.tick()
+    assert s.wide[1] == 1, "tick 发布宽 L 开"
+    s.toggle(4); s.tick()
+    assert s.sw() == 0xF and s.files[CFG] == cfg_bytes(0xF)
+    assert s.wide[1] == 0
     # 九个多值全走 choice 列表 (不循环; 启动方式只有持续/AF-ON, 无半按档): 每行中英全档位标签+
     # 星号只在当前档+光标档 (current_fn), preview/返回不改,
     # 逐档选定落盘 v2 互不动, 越界 set 不写, 最后选回默认.
@@ -660,40 +680,40 @@ def main():
            ("20 张", "20 shots")]
     # 行 -> (字段, 值槽串, [(zh, en)])
     CHOICES = {
-        7: (0, ["AUTO", "AFON"],
+        8: (0, ["AUTO", "AFON"],
             [("自动持续检测", "Continuous detection"),
              ("AF-ON 按钮开关", "AF-ON button toggle")]),
-        8: (1, ["1", "2", "3", "4", "5", "10", "20"], _FR),
-        10: (2, ["OFF", "1", "2", "3", "4", "5"],
+        9: (1, ["1", "2", "3", "4", "5", "10", "20"], _FR),
+        11: (2, ["OFF", "1", "2", "3", "4", "5"],
              [("关闭", "Off"), ("1（至少 2.5%）", "1 (min. 2.5%)"),
               ("2（至少 5%）", "2 (min. 5%)"),
               ("3（至少 10%）", "3 (min. 10%)"),
               ("4（至少 15%）", "4 (min. 15%)"),
               ("5（至少 20%）", "5 (min. 20%)")]),
-        11: (3, ["OFF", "ANY", "LEFT", "RGT", "UP", "DOWN"],
+        12: (3, ["OFF", "ANY", "LEFT", "RGT", "UP", "DOWN"],
              [("关闭", "Off"), ("任意方向", "Any direction"),
               ("向左", "Left"), ("向右", "Right"),
               ("向上", "Up"), ("向下", "Down")]),
-        12: (4, ["1", "2", "3", "4", "5"],
+        13: (4, ["1", "2", "3", "4", "5"],
              [("1（5 秒穿画面）", "1 (5 s across frame)"),
               ("2（4 秒穿画面）", "2 (4 s across frame)"),
               ("3（3 秒穿画面）", "3 (3 s across frame)"),
               ("4（2 秒穿画面）", "4 (2 s across frame)"),
               ("5（1 秒穿画面）", "5 (1 s across frame)")]),
-        13: (5, ["FULL", "1/2", "1/3"],
+        14: (5, ["FULL", "1/2", "1/3"],
              [("全画面", "Entire frame"), ("中央 1/2", "Central 1/2"),
               ("中央 1/3", "Central 1/3")]),
-        14: (6, ["1", "2", "3", "4", "5", "10", "20"], _FR),
-        15: (7, ["0s", "2s", "5s", "10s", "30s", "1min", "5min"],
+        15: (6, ["1", "2", "3", "4", "5", "10", "20"], _FR),
+        16: (7, ["0s", "2s", "5s", "10s", "30s", "1min", "5min"],
              [("0 秒", "0 s"), ("2 秒", "2 s"), ("5 秒", "5 s"),
               ("10 秒", "10 s"), ("30 秒", "30 s"),
               ("1 分钟", "1 min"), ("5 分钟", "5 min")]),
-        16: (8, ["SKIP", "FIRE"],
+        17: (8, ["SKIP", "FIRE"],
              [("不拍摄", "Do not shoot"),
               ("仍然拍摄", "Shoot anyway")]),
     }
     assert sorted(f for f, _v, _l in CHOICES.values()) == list(range(9))
-    _n = 2 + 8
+    _n = 2 + 8 + 2   # 入口 + 四开关往返 + 宽 L 往返
     for idx, (field, vals, labs) in CHOICES.items():
         for lang, k in ((26, 0), (1, 1)):
             s.open_choice(idx, lang=lang); _n += 1
@@ -727,11 +747,11 @@ def main():
         assert s.files[CFG] == cfg_bytes(0xF), idx
     assert s.r32(s.state + 0x10) == _n
     # 两处连拍张数独立: 陷阱选 20 不动自动 3, 反之亦然
-    s.open_choice(8); s.ch(5, 6)
-    assert s.switch_values()[8] == "20" and s.switch_values()[14] == "3"
-    s.open_choice(14); assert s.ch(4) == 2; s.ch(5, 0)
-    assert s.switch_values()[8] == "20" and s.switch_values()[14] == "1"
-    s.open_choice(8); s.ch(5, 0); s.open_choice(14); s.ch(5, 2)
+    s.open_choice(9); s.ch(5, 6)
+    assert s.switch_values()[9] == "20" and s.switch_values()[15] == "3"
+    s.open_choice(15); assert s.ch(4) == 2; s.ch(5, 0)
+    assert s.switch_values()[9] == "20" and s.switch_values()[15] == "1"
+    s.open_choice(9); s.ch(5, 0); s.open_choice(15); s.ch(5, 2)
     assert s.files[CFG] == cfg_bytes(0xF)
     # 主行 fallback 直调无副作用 (正常宿主不调它)
     _before = (s.sw(), dict(s.files), s.timer, s.r32(s.state + 0x10))
@@ -742,8 +762,8 @@ def main():
     #    一次还原 tick 后停链; 菜单再开复活
     s.tick()
     assert s.timer[:2] == (0x1E, 100), s.timer
-    c = s.state + 0x2FC
-    assert [s.r32(c + 8 + 4 * i) for i in range(3)] == [1, 1, 0]
+    c = s.state + 0x31C
+    assert [s.r32(c + 8 + 4 * i) for i in range(3)] == [3, 3, 0]   # 宽 L 发布两 tick 在前
     assert s.r32(s.state + 0x30) == 0xC3200000, "INIT 建 worker"
     s.w32(s.state + 0x34, 1)                # 手挂 pending 跑 worker
     s.call(s.worker_cb)
@@ -753,13 +773,13 @@ def main():
     assert s.sw() == 0 and s.files[CFG] == cfg_bytes(0)
     s.tick(100)
     assert s.timer is None, "全关还原后必须停链"
-    assert [s.r32(c + 8 + 4 * i) for i in range(2)] == [2, 2], \
+    assert [s.r32(c + 8 + 4 * i) for i in range(2)] == [4, 4], \
         "全关各送达一次还原 tick"
     assert s.value() == "" and s.timer is None
     s.toggle(2)                          # 只开 AF-C 增强
     assert s.sw() == 0x8 and s.timer[:2] == (0x1E, 20)
     s.tick()
-    assert s.r32(c + 12) == 3 and s.r32(c + 8) == 2, "双关模块零调用"
+    assert s.r32(c + 12) == 5 and s.r32(c + 8) == 4, "双关模块零调用"
 
     # 3. 旧配置照读 (位定义不变) / 坏配置退默认全开
     s = Sim(files={CFG: cfg_bytes(0xC)})
@@ -770,26 +790,32 @@ def main():
         s = Sim(files={CFG: cfg_v1(old)})
         s.init()
         assert s.sw() == old and s.mode() == 0, "旧配置开不出上膛"
-        assert [s.labels(i)[0] for i in range(17)] == ZH, hex(old)
+        assert [s.labels(i)[0] for i in range(18)] == ZH, hex(old)
         _v = list(DVALS)
         for i in (0, 1, 2, 3):
             _v[i] = "ON" if i in on else "OFF"
-        _v[14] = "1"      # v1 自动连拍张数继承陷阱 1, 非 v2 默认 3
+        _v[15] = "1"      # v1 自动连拍张数继承陷阱 1, 非 v2 默认 3
         assert s.switch_values() == _v, (hex(old), s.switch_values())
+    # 宽 L 配置: byte15=1 开机 ON 且 INIT 已发布; 坏 byte15
+    # OFF; 旧 v2 (byte15=0) OFF 且其余无损 (上); v1 不读 byte15
+    s = Sim(files={CFG: cfg_bytes(0xC, wide=1)}); s.init()
+    assert s.sw() == 0x2C and s.wide[1] == 1 and s.switch_values()[4] == "ON"
+    s = Sim(files={CFG: cfg_bytes(0xC, wide=7)}); s.init()
+    assert s.sw() == 0xC and s.wide[1] == 0
     # v1 迁移: 陷阱 5 (旧2) 自动未设 -> 两边 5; 改自动落 v2
     s = Sim(files={CFG: cfg_v1(0x5, frames=2)}); s.init()
-    assert s.switch_values()[8] == "5" and s.switch_values()[14] == "5"
-    s.open_choice(14); s.ch(5, 5)            # 列表选 10 张
-    assert s.switch_values()[14] == "10" and s.switch_values()[8] == "5"
+    assert s.switch_values()[9] == "5" and s.switch_values()[15] == "5"
+    s.open_choice(15); s.ch(5, 5)            # 列表选 10 张
+    assert s.switch_values()[15] == "10" and s.switch_values()[9] == "5"
     _set = list(DFLT); _set[1] = 4; _set[6] = 5
     assert s.files[CFG] == cfg_bytes(0x5, setts=_set)
     # v1 byte7 越界复制陷阱; byte6 越界只退连拍张数; v2 字段越界逐项退
     _b = bytearray(cfg_v1(0x5, frames=1)); _b[7] = 9
     _c = crc16(bytes(_b[:10])); _b[10], _b[11] = _c >> 8, _c & 0xFF
     s = Sim(files={CFG: bytes(_b)}); s.init()
-    assert s.switch_values()[8] == "3" and s.switch_values()[14] == "3"
+    assert s.switch_values()[9] == "3" and s.switch_values()[15] == "3"
     s = Sim(files={CFG: cfg_v1(0x5, frames=3)}); s.init()
-    assert s.sw() == 0x5 and s.switch_values()[8] == "1"
+    assert s.sw() == 0x5 and s.switch_values()[9] == "1"
     # v15 旧启动方式映射: 0 半按/2 任一/3 持续/坏值 -> 持续
     # (AUTO), 1 AF-ON 原样; 半按永不启动, 不用删配置
     for _old, _want, _val in ((0, 0, "AUTO"), (1, 1, "AFON"),
@@ -797,9 +823,9 @@ def main():
                               (255, 0, "AUTO")):
         _set = list(DFLT); _set[0] = _old; _set[1] = 6
         s = Sim(files={CFG: cfg_bytes(0x5, setts=_set)}); s.init()
-        assert s.switch_values()[8] == "20"
-        assert s.uc.mem_read(s.state + 0x2F0, 1)[0] == _want, _old
-        assert s.switch_values()[7] == _val, (_old, s.switch_values())
+        assert s.switch_values()[9] == "20"
+        assert s.uc.mem_read(s.state + 0x310, 1)[0] == _want, _old
+        assert s.switch_values()[8] == _val, (_old, s.switch_values())
     for bad in (cfg_bytes(0xC, ver=3), cfg_bytes(0x1C),
                 cfg_bytes(0xC, magic=b"Z6XX"),
                 cfg_bytes(0xC)[:19] + bytes([255]), b"Z6AF"+bytes([12])):
@@ -900,9 +926,9 @@ def main():
     s = Sim(); s.init()
     s.w8(MSG + 0x45, 0); s.w8(MSG + 0x44, 1); s.w8(MSG + 0x4D, 2)
     s.w32(0xC18D4114, 12345)
-    s.toggle(6)
+    s.toggle(7)
     assert s.mode() == 1 and s.value() == "TRAP" and s.sw() == 0xF
-    assert s.switch_values()[4:6] == ["ON", "OFF"]   # 入口一眼见
+    assert s.switch_values()[5:7] == ["ON", "OFF"]   # 入口一眼见
     assert CFG not in s.files, "上膛不写配置 (不持久化)"
     s.run(1000)
     assert "menu_prep" in s.calls
@@ -926,9 +952,9 @@ def main():
     s.w32(0xC1F90DF8, 0)
     # 完成回调桩直测 (无 ctx, 存 AuState 头 = C+448)
     cb = s.r32(s.state + 0xA8 + 24) & ~1
-    s.w32(s.state + 0x2FC + 448, 0)
+    s.w32(s.state + 0x31C + 448, 0)
     s.call(cb, 0x04100038, 7)
-    assert [s.r32(s.state + 0x2FC + 448 + 4 * i)
+    assert [s.r32(s.state + 0x31C + 448 + 4 * i)
             for i in range(3)] == [1, 0x04100038, 7]
 
     # 10. 互斥 + 自动拍摄: 陷阱开着点自动只剩自动; 主体稳定拍,
@@ -936,9 +962,9 @@ def main():
     # 陷阱 5 张 / 自动 3 张: 自动触发必须拍 3, 证胶水按模式选连拍张数
     _set = list(DFLT); _set[1] = 4; _set[6] = 2; _set[8] = 1
     s = Sim(files={CFG: cfg_bytes(0xF, setts=_set)}); s.init()
-    s.w8(MSG + 0x45, 0); s.toggle(6); assert s.mode() == 1
-    s.toggle(9)
-    assert s.mode() == 2 and s.switch_values()[4:6] == ["OFF", "ON"]
+    s.w8(MSG + 0x45, 0); s.toggle(7); assert s.mode() == 1
+    s.toggle(10)
+    assert s.mode() == 2 and s.switch_values()[5:7] == ["OFF", "ON"]
     assert s.value() == "AUTO"
     s.w8(MSG + 0x45, 2); s.w8(MSG + 0x44, 6); s.w8(0xC24DC334, 2)
     s.w8(MSG + 0x4D, 5); s.run(1000)
@@ -951,22 +977,22 @@ def main():
     assert LOG not in s.files and ALOG not in s.files, \
         "自动全链不新建日志"
     s.run(3000); assert len(s.releases) == 3, "触发间隔 5s 内不连发"
-    s.toggle(9); assert s.mode() == 0
+    s.toggle(10); assert s.mode() == 0
 
     # 11. 四开关全关: 无链无 worker, 拨陷阱起链建 worker 照拍
     #     (连拍张数 3); 包围拒上膛清模式
     _set = list(DFLT); _set[0] = 2; _set[1] = 2; _set[6] = 4  # 旧「任一」配置照持续拍
     s = Sim(files={CFG: cfg_bytes(0, setts=_set)}); s.init()
     assert s.timer is None and s.r32(s.state + 0x30) == 0
-    s.w8(MSG + 0x45, 0); s.w8(MSG + 0x4D, 2); s.toggle(6)
+    s.w8(MSG + 0x45, 0); s.w8(MSG + 0x4D, 2); s.toggle(7)
     assert s.timer[:2] == (0x1E, 20) and s.r32(s.state + 0x30)
     s.run(1000); s.w8(MSG + 0x4D, 0); s.run(400)
     assert len(s.releases) == 3, "陷阱用陷阱连拍张数 (自动不同也不串)"
     s = Sim(); s.init(); s.settings[0x56B] = 1
-    s.w8(MSG + 0x45, 0); s.toggle(6); s.run(600)
+    s.w8(MSG + 0x45, 0); s.toggle(7); s.run(600)
     assert s.mode() == 0 and not s.releases, "包围拒上膛"
 
-    # 12. 纯运动差分全链 (真 lv 地址 mock): MF 单点没主体框,
+    # 12. 纯运动差分全链 (真包内 LV 钩子+合成 job): MF 单点没主体框,
     #     上膛才 acquire (step4/div1/双缓冲), 亮块右移拍 1 张,
     #     冷却保持, 拨关 release; acquire 失败解除
     _set = list(DFLT)
@@ -974,20 +1000,23 @@ def main():
     s = Sim(files={CFG: cfg_bytes(0, setts=_set)}); s.init()
     s.w8(MSG + 0x45, 0); s.w8(MSG + 0x44, 1); s.w8(MSG + 0x4D, 0)
     assert s.lv is None
-    s.toggle(9); assert s.mode() == 2
+    s.toggle(10); assert s.mode() == 2
     s.run(1000)
     assert s.lv is not None, "上膛校验必须 acquire"
+    assert all(s.r32(a) == s.lv for a in LV_SLOTS), "七槽同钩"
+    s.lv_inject(bad=True)                     # 序号不符: 丢帧不崩, 原厂照调
     s.lv_scene = (s.time, 32, 160)
     s.run(1800)
     assert s.key_shots == 1 and not s.releases, "MF 合焦确认后按键一张"
     assert s.edges == [(0x11,1),(0x22,1),(0x22,0),(0x11,0)], s.edges
     assert s.lv is not None, "冷却保持钩"
-    s.toggle(9); s.run(400)
+    s.toggle(10); s.run(400)
     assert s.mode() == 0 and s.lv is None, "拨关必须 release"
+    assert all(s.r32(a) == LV_STOCK for a in LV_SLOTS), "七槽全恢复原厂"
     assert ALOG not in s.files and LOG not in s.files, "运动全链也不写日志"
     s = Sim(files={CFG: cfg_bytes(0, setts=_set)}); s.init()
-    s.lv_rc = 3                              # 探针同卡/槽非原厂
-    s.w8(MSG + 0x45, 0); s.toggle(9); s.run(600)
+    s.w32(LV_SLOTS[3], 0xDEAD0001)           # 探针同卡/槽非原厂
+    s.w8(MSG + 0x45, 0); s.toggle(10); s.run(600)
     assert s.mode() == 0 and not s.releases and s.lv is None
     assert ALOG not in s.files
 
@@ -1003,7 +1032,7 @@ def main():
     s = Sim(files={CFG: cfg_bytes(0xF, setts=_set),
                    LOG: b"old v14 log\n"}); s.init()
     s.w8(MSG + 0x45, 0); s.w8(MSG + 0x44, 1); s.w8(MSG + 0x4D, 0)
-    s.toggle(6); s.run(2000)
+    s.toggle(7); s.run(2000)
     assert s.mode() == 1 and not s.releases, "没点 AF-ON 不触发"
     assert ("陷阱对焦 点按AF-ON", "Trap focus: press AF-ON") \
         in [h[2] for h in s.hud if h[0] == "show"], s.hud
@@ -1024,13 +1053,13 @@ def main():
     assert s.files[LOG] == b"old v14 log\n", "旧 AF.LOG 一字不改"
     assert ALOG not in s.files
     # 半按不能启动 AF-ON 档: 重新上膛直接半按 = 取消零照片
-    s.w32(0xC1F90DF8, 0); s.toggle(6); s.run(1000)
+    s.w32(0xC1F90DF8, 0); s.toggle(7); s.run(1000)
     s.w32(0xC1F90DF8, 0x80000000); s.run(600)
     assert s.mode() == 0 and len(s.releases) == 2, "半按绝不启动"
     # 自动拍摄半按取消说自己的模式
     s = Sim(); s.init()
     s.w8(MSG + 0x45, 2); s.w8(MSG + 0x44, 6); s.w8(0xC24DC334, 2)
-    s.w8(MSG + 0x4D, 5); s.toggle(9); s.run(1000)
+    s.w8(MSG + 0x4D, 5); s.toggle(10); s.run(1000)
     assert s.mode() == 2
     s.w32(0xC1F90DF8, 0x80000000); s.run(200)
     assert s.mode() == 0
