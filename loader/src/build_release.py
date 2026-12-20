@@ -60,7 +60,7 @@ RESIDENT_PARTS = [
     (0x1115B632, 0x1115BF28),   # D cave slow main table/frags
     (0x111F9896, 0x111FA18C),   # E cave pair table/HUD frag
     (0x111E24B6, 0x111E2DB0),   # F cave HUD host
-    (0x11210C76, 0x11211570),   # G cave lv + lamp hosts
+    (0x11210C76, 0x11211570),   # G cave lamp host
     (0x101B63E6, 0x101B63E6 + 18),  # input hook
     (0x102F435A, 0x102F435A + 4),   # HUD commit hook
     (0x102973BE, 0x102973BE + 4),   # HUD traverse hook

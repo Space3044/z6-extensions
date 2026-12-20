@@ -230,7 +230,7 @@ assert STATE_SIZE <= 4091, STATE_SIZE   # INIT adr.w state imm12
 # +0x31c C 状态, 其后 choice 描述符/字段/语种 (CHOICE_*_OFF).
 
 CONFIG = dict(
-    file="AF.PATCH", version=19,
+    file="AF.PATCH", version=20,
     pkg=0x41463031, name="AF",      # 'AF01', 与现行 pkg_id 无撞
     order_key=350,                  # 方案 B: 像素变化 150 之后, 遥控快门 360 前
     summary_prio=0, summary=False,
@@ -250,11 +250,7 @@ LABEL_TABLES = 17                   # 主行 + 七父行 + 九子页 {zh,en} 表
 def build_blob(man):
     """af_features.c -> PIC Thumb blob (探针 gen_af_blob 同款断言:
     只有 .text, 无未定义符号). 每次现编, 无预编译产物."""
-    lv = man.get("lv_frame")
-    assert lv, "manifest 无 lv_frame (旧批): 运动差分必须配画面宿主固件"
-    lv_defs = [f"-DAU_LV_{k.upper()}_ADDR={int(lv[k], 16) | 1:#x}u"
-               for k in ("acquire", "release", "frame", "frame_done",
-                         "stats", "version")]
+    lv_defs = []  # 取景灰度帧已搬入本包 (af_lv.c.inc), 无固件地址
     wide = man.get("wide_af")
     assert wide and wide.get("version") == 1, \
         "manifest 无 wide_af v1 (旧批): 宽 L 必须配新宿主固件"

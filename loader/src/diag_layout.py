@@ -17,8 +17,8 @@ malloc'd + zeroed whole by menu_register
               widget; former slow snapshots + DSID trace
               + spare zero, no other firmware writer)
   9216..9251  sound power-pop diag (below)
-  9256..9415  lv frame host state 160B (lv_host.py; former
-              spare zero, no other firmware writer)
+  9256..9415  spare zero (former lv frame host state; the
+              host moved into the AF package 2026-12-20)
   9428..9439  spare zero (former getter counters / cap
               magic slot; no firmware writer remains)
   9440        TAIL_END (legacy tail end)

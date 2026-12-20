@@ -253,7 +253,6 @@ import grid_host  # noqa: E402
 import hud_host  # noqa: E402
 import input_host  # noqa: E402
 import lamp_host  # noqa: E402
-import lv_host  # noqa: E402
 import menu_host  # noqa: E402
 import slow_dial_host  # noqa: E402
 import slow_tier_host  # noqa: E402
@@ -3163,13 +3162,6 @@ def main(argv=None):
     symbols["hud_state"] = hud_host.STATE_Q
     symbols["hud_commit_wrap"] = hud_host.COMMIT_WRAP
     symbols["hud_traverse_wrap"] = hud_host.TRAVERSE_WRAP
-    symbols["lv_acquire"] = lv_host.ACQUIRE
-    symbols["lv_release"] = lv_host.RELEASE
-    symbols["lv_frame"] = lv_host.FRAME
-    symbols["lv_frame_done"] = lv_host.FRAME_DONE
-    symbols["lv_stats"] = lv_host.STATS
-    symbols["lv_version"] = lv_host.VERSION
-    symbols["lv_hook"] = lv_host.HOOK
     symbols["lamp_set"] = lamp_host.SET
     symbols["lamp_wrap"] = lamp_host.WRAP
     symbols["wide_af_set"] = wide_af_host.SET
@@ -4042,17 +4034,19 @@ bc2_done:
          "language identity S_LANG)"),
     ] + hud_hook_patches
 
-    # Live-view grey-frame host (2026-12-18, lv_host.py): no
-    # static hook and no timer -- lv_acquire swaps the seven
-    # recognition RAM associate slots, lv_release restores
-    # them.  G cave: stock-zero language-text padding gap
-    # (D/E/F class, identical text tail, descriptor words at
-    # gap start and next-table-4 in the same array).  The
-    # other aligned words pointing in are two PNG IDAT
-    # coincidences, one Wi-Fi blob word and one monotonic
-    # u16-pair table word.  Asserted exact.  Already inside
-    # the edit-forbidden span; resident gains the whole gap.
-    _g_lo, _g_hi = lv_host.G_CAVE_BASE, lv_host.G_CAVE_END
+    # G cave: stock-zero language-text padding gap (D/E/F
+    # class, identical text tail, descriptor words at gap
+    # start and next-table-4 in the same array).  The other
+    # aligned words pointing in are two PNG IDAT coincidences,
+    # one Wi-Fi blob word and one monotonic u16-pair table
+    # word.  Asserted exact.  Already inside the
+    # edit-forbidden span; resident gains the whole gap.
+    # The live-view grey-frame host lived here until
+    # 2026-12-20; it moved into the AF package (its sole
+    # consumer, packages/af/af_lv.c.inc, same ABI and
+    # validation chain), so the cave before the lamp host
+    # is zero again and no lv API remains in firmware.
+    _g_lo, _g_hi = 0x11210C76, 0x11211570
     assert not any(stock[_g_lo - EG_BASE:_g_hi - EG_BASE]), \
         "G cave gap not stock-zero"
     assert [(EG_BASE + 4 * i, w)
@@ -4062,21 +4056,9 @@ bc2_done:
          (0x112C2A88, _g_hi - 4), (0x112C2BA4, _g_lo),
          (0x11C94A20, 0x11211481), (0x11E42068, 0x112110EF)], \
         "aligned stock pointers into G cave gap"
-    lv_code = lv_host.assemble(ks)
-    lv_host.check_branches(lv_code)
-    print(f"lv host: {lv_host.BASE:#x}.."
-          f"{lv_host.BASE + len(lv_code):#x} "
-          f"({len(lv_code)}B, G cave) acquire {lv_host.ACQUIRE:#x}")
-    static_patches += [
-        (lv_host.BASE, bytes(len(lv_code)), lv_code,
-         "lv host grey-frame API + recognition RAM-slot hook "
-         "(G cave language-text padding gap; no static hook, "
-         "no timer, slots stock without a consumer)"),
-    ]
-
     # Access-lamp host (2026-12-19, lamp_host.py): one hook on
     # the stock light-on entry 0x101e5352, body in the G-cave
-    # tail after the lv host, long-jump stub in the B-cave
+    # tail, long-jump stub in the B-cave
     # event-wrap/stable_write margin (hook site is past b.w
     # range of the G cave).  On/no package/no block = stock
     # replay; off = return 0 (stock always returns 0);
@@ -4087,8 +4069,6 @@ bc2_done:
     lamp_code = lamp_host.assemble(ks)
     lamp_stub = lamp_host.assemble_stub(ks)
     lamp_hook_code = lamp_host.hook_patch(ks)
-    assert lv_host.BASE + len(lv_code) <= lamp_host.BASE - 4, \
-        "lv host grew into the lamp host"
     assert input_host.EVENT_WRAP + len(event_code) <= lamp_host.STUB
     assert lamp_host.STUB + len(lamp_stub) \
         <= input_host.EVENT_WRAP_END, "lamp stub past B margin"
@@ -4322,9 +4302,8 @@ bc2_done:
                      lamp_host.BASE - EG_BASE
                      + len(lamp_code)]) == lamp_code, \
         "G-cave lamp host byte-exact"
-    assert not any(img[lv_host.BASE + len(lv_code) - EG_BASE:
-                       lamp_host.BASE - EG_BASE]), \
-        "G cave lv/lamp margin zero"
+    assert not any(img[_g_lo - EG_BASE:lamp_host.BASE - EG_BASE]), \
+        "G cave before lamp host zero (lv host moved to AF)"
     assert not any(img[lamp_host.BASE + len(lamp_code) - EG_BASE:
                        _g_hi - EG_BASE]), \
         "G cave tail after lamp host zero (last word included)"
@@ -4997,47 +4976,6 @@ bc2_done:
                         "slot write, en ascii kind2 style2 "
                         "when plain ascii else utf16 "
                         "kind3 style111 font19",
-        },
-        "lv_frame": {
-            "base": hex(lv_host.BASE),
-            "bytes": len(lv_code),
-            "acquire": hex(lv_host.ACQUIRE),
-            "release": hex(lv_host.RELEASE),
-            "frame": hex(lv_host.FRAME),
-            "frame_done": hex(lv_host.FRAME_DONE),
-            "stats": hex(lv_host.STATS),
-            "version": hex(lv_host.VERSION),
-            "hook": hex(lv_host.HOOK),
-            "g_cave_base": hex(lv_host.G_CAVE_BASE),
-            "g_cave_end": hex(lv_host.G_CAVE_END),
-            "state_off": lv_host.STATE_OFF,
-            "state_size": lv_host.STATE_SIZE,
-            "slots": [hex(a) for a in lv_host.SLOTS],
-            "cfg": "+0 size_version(32,v1) +4 token +8 buf0 "
-                   "+12 buf1 +16 cap(each, 1024..1MiB) "
-                   "+20 step(1/2/4 point sample) "
-                   "+24 divider(1..30 valid jobs) +28 reserved",
-            "out": "52B: +0 size_version +4 seq +8 job_ts "
-                   "+12 id(0x200..0x206) +16 w|h<<16 "
-                   "+20 out_w|out_h<<16 "
-                   "+24 step|display<<8|stride<<16 "
-                   "+28 stage flags +32 job+0x1b4 "
-                   "+36 job+0x1bc +40 generation "
-                   "+44 candidates +48 buffer",
-            "contract": "0 OK / 1 busy-or-not-owner-or-no-new "
-                        "/ 2 bad / 3 no menu block or slots "
-                        "not stock; single consumer, two "
-                        "package buffers, claimed buffer "
-                        "never overwritten, latest wins; "
-                        "hook copies synchronously in the "
-                        "recognition job (validated + "
-                        "post-copy recheck, trylock drop, "
-                        "no I/O/alloc/wait), stock associate "
-                        "tail-called with its return value; "
-                        "no timer, slots stock without a "
-                        "consumer; acquire lazily, never "
-                        "INIT; poll lv_frame from an "
-                        "existing chain",
         },
         "access_lamp": {
             "base": hex(lamp_host.BASE),

@@ -67,10 +67,10 @@
 #define AU_MO_HIST_MIN 150  /* 位移时窗 150-600ms (Z7II) */
 #define AU_MO_HIST_MAX 600
 
-/* ---- 固件宿主 lv_* 适配层 (2026-12-18 整合, 合同
- * loader-research/lvframe-api.md; 地址 af_pkg.py 读
- * loader-manifest.json 的 lv_frame 注入 -DAU_LV_*_ADDR, 已 |1,
- * 禁止写死. 未注入 = acquire 恒失败, 运动上膛即解除不假装).
+/* ---- 包内取景灰度帧适配层 (2026-12-20 自固件宿主搬入本包,
+ * af_lv.c.inc, ABI 与行为等价; 原合同
+ * loader-research/lvframe-api.md). host 测试以 test_fake_lv.h
+ * 预定义 AU_LV_* 顶替, 此时不编 af_lv.
  *
  * step/divider 决定: step 4 + divider 1 (96x64, 约 30 帧/s).
  * 依据, 不是省事:
@@ -115,24 +115,19 @@ typedef struct { u32 size_ver, seq, job_ts, id, dims, out_dims,
                      candidates, buffer; } AuLvOut;
 _Static_assert(sizeof(AuLvCfg) == 32 && sizeof(AuLvOut) == 52, "lv abi");
 #ifndef AU_LV_ACQUIRE
-#ifdef AU_LV_ACQUIRE_ADDR
-#define AU_LV_ACQUIRE(c) \
-  ((int (*)(const void *))(unsigned long)AU_LV_ACQUIRE_ADDR)(c)
-#define AU_LV_RELEASE(tk) \
-  ((int (*)(u32))(unsigned long)AU_LV_RELEASE_ADDR)(tk)
-#define AU_LV_FRAME(tk, o) \
-  ((int (*)(u32, void *))(unsigned long)AU_LV_FRAME_ADDR)((tk), (o))
-#define AU_LV_DONE(tk) \
-  ((int (*)(u32))(unsigned long)AU_LV_FRAME_DONE_ADDR)(tk)
-#define AU_LV_STATS(tk, o) \
-  ((int (*)(u32, void *))(unsigned long)AU_LV_STATS_ADDR)((tk), (o))
-#define AU_LV_VERSION() \
-  ((int (*)(void))(unsigned long)AU_LV_VERSION_ADDR)()
+#ifdef __arm__
+#include "af_lv.c.inc"
+#define AU_LV_ACQUIRE(c) aflv_acquire(c)
+#define AU_LV_RELEASE(tk) aflv_release(tk)
+#define AU_LV_FRAME(tk, o) aflv_frame((tk), (o))
+#define AU_LV_DONE(tk) aflv_done(tk)
+#define AU_LV_STATS(tk, o) aflv_stats((tk), (o))
+#define AU_LV_VERSION() aflv_version()
 /* 原厂 malloc(size, pool 0) 0x10164A44 (package_common F_MALLOC,
  * PIXEL 768KiB 真机同款) */
 #define AU_LV_MALLOC(n) \
   ((u32 (*)(u32, u32))(unsigned long)0x10164A45u)((n), 0u)
-#else
+#else                     /* 主机测试未预定义假 LV: 恒失败不假装 */
 #define AU_LV_ACQUIRE(c) ((void)(c), 3)
 #define AU_LV_RELEASE(tk) ((void)(tk), 3)
 #define AU_LV_FRAME(tk, o) ((void)(tk), (void)(o), 3)

@@ -193,7 +193,7 @@ enum { AU_R_NONE=0, AU_R_USER, AU_R_MENU, AU_R_VIDEO, AU_R_SHUTTER,
        AU_R_BULB=21, /* 自动: B/Time (固定持有冒充不了, 明拒) */
        AU_R_WIDEL=22 }; /* 自动主体在宽 L 但宽 L 侦测开关关 */
 
-#define AU_LOG_VERSION 19u  /* = af_pkg.py CONFIG version, 构建断言 */
+#define AU_LOG_VERSION 20u  /* = af_pkg.py CONFIG version, 构建断言 */
 #define AU_LOG_MAX 131072u  /* AF.LOG 总上限 (旧 AUTO.LOG 同值): 满了
                                写一行 LOG TRUNCATED 后本机停记, 不删
                                旧的、不无限追加; 要新日志先删卡上旧文件 */
