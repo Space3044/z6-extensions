@@ -169,6 +169,12 @@ SITES = [
     # 0x101e5368 and AF-assist 0x101e5302/5308 stock.
     (0x101E5352, 4, "b.w lamp stub, replay movs/mov, "
      "movw/movt/bx ip +4 / return 0", None),
+    # GRID generation-time XMP: crd writer last append covered
+    # bl 0x10194918 (whole insn), B-cave wrap runs stock append
+    # unchanged then optional xmp_fn(ctx,buf,meta_ctx), pop pc
+    # to +4 (stock overflow check).  No package = stock text.
+    (0x10194902, 4, "bl->grid xmp wrap, stock append then "
+     "optional xmp_fn, pop pc", None),
     # 2026-12-15 video dropped by user: diag4 hooks removed
     # (six sites back to stock bytes, verified in
     # build_loader); zebra NOPs are true NOP halfwords

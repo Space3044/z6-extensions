@@ -125,6 +125,9 @@ EXP_END_WRAP = TOP_BASE + 28
 SAFETY_WRAP = TOP_BASE + 32
 CONSUMER_WRAP = TOP_BASE + 36
 SAFETY2_WRAP = TOP_BASE + 40    # safety #16 (was apply_mark)
+BLOCK = TOP_BASE + 44           # tl_block: menu block, published
+                                # (+0x28) or pre-finalize (+0x24),
+                                # magic-checked; grid_set contract
 
 OWN_PAGE_OBJ = 0xC18335A4       # page-0 record (menu_host)
 HOST_MAGIC = 0x5A364853         # 'Z6HS' menu host block magic

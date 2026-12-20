@@ -4,7 +4,7 @@
 Aspect-frame / guide-line support split firmware/package because
 the A/B caves have only ~266B of fragmented stock-zero space left
 (largest piece 34B) and the descriptor/crop logic alone is
-800-1000B: the firmware owns the four stock hook sites, a shared
+800-1000B: the firmware owns the five stock hook sites, a shared
 dispatch and the grid_set API; the heavy logic lives in
 GRID.PATCH resident code registered as a handler table (same
 pattern as toplcd exposure / sound exp_event callbacks).  No
@@ -26,15 +26,35 @@ Hooks (stock EG, verified bytes in HOOK_OLD):
            (ctx, obj, desc) returns the display-program result
            (it calls stock 0x10243606 itself, gated or not).
            No handler: stock call with original args.
+  xmp      0x10194902 bl 0x10194918 (stock bounded append, last
+           call of the crd: text writer 0x1019474c, closing
+           </rdf:Description>) -> bl XMP_WRAP.  The wrapper runs
+           the stock append unchanged first (r0 buffer struct,
+           r1 closing tag; r4 = metadata context, live across
+           the site; the append result is unused -- the caller
+           reloads [r4,#0x810] overflow), then, only if menu
+           block, handler table and +16 xmp_fn are all present,
+           calls xmp_fn(ctx, buf, meta_ctx).  No package = stock
+           text byte for byte.  The stock overflow check after
+           the site still runs; the package guard (overflow==0,
+           remaining>373) keeps it from ever tripping.
 
 Handler table (package RAM, registered via grid_set):
   +0  frame_fn(ctx, mode, desc)
   +4  crop_fn(ctx, obj, desc) -> int
   +8  ctx
   +12 suppress_fn(ctx, which, template) -> count
+  +16 xmp_fn(ctx, buf, meta_ctx)  (buf = {cursor, remaining,
+      overflow} at meta_ctx+0x808)
 Dispatch mode argument is the table offset (0/4/12).
 
 grid_set(cfg, table) -> 0 OK, 3 ERR_STATE (no menu RAM block).
+It resolves the block through toplcd tl_block (published +0x28
+preferred, pre-finalize +0x24 fallback, magic-checked), so it
+is usable from package INIT -- registration no longer waits for
+menu_finalize or a menu visit; dispatch and the XMP wrapper
+still use published-only get_state (shooting/live view imply a
+published block).
 cfg packed: bit0 aspect_on, bits1-2 ratio idx, bit3 crop_on,
 bit4 grid_on, bits5-6 grid type idx.  cfg/table are stored in
 the menu RAM block appended area (menu_host.GRID_CFG_OFF /
@@ -47,26 +67,31 @@ dispatch entry is at DISPATCH, grid_set at GRID_SET (package API,
 manifest symbol), suppress wrapper at SUPPRESS.
 """
 import menu_host
+import toplcd_host
 
 GRID_SET = 0x1002FFE4        # A gap 28B: grid_set API
 DISPATCH = 0x1002EFDE        # A gap 34B: dispatch entry
 SUPPRESS = 0x10D31220        # B gap 32B: suppress wrapper
 FRAME_STUB = 0x10D32360      # B old-sound area 8B (2026-12-14)
 CROP_STUB = 0x10D321E8       # B gap 8B
+XMP_WRAP = 0x10D323C8        # B gap 56B: crd closing-tag wrap
 
 FRAME_HOOK = 0x103FE650
 SUPPRESS_HOOK_H = 0x103794A0
 SUPPRESS_HOOK_V = 0x10379516
 CROP_HOOK = 0x1023D794
+XMP_HOOK = 0x10194902
 HOOK_OLD = {
     FRAME_HOOK: bytes.fromhex("39f0a1bf"),        # b.w 0x10438596
     SUPPRESS_HOOK_H: bytes.fromhex("78898146401c93f6a9fc"),
     SUPPRESS_HOOK_V: bytes.fromhex("f88a8046401c93f66efc"),
     CROP_HOOK: bytes.fromhex("05f037ff"),         # bl 0x10243606
+    XMP_HOOK: bytes.fromhex("00f009f8"),          # bl 0x10194918
 }
 STOCK_FRAME_COPY = 0x10438596
 STOCK_CROP = 0x10243606
 STOCK_UINT2FLOAT = 0x1020CDFC
+STOCK_XMP_APPEND = 0x10194918  # append(buf, format, ...) bounded
 DESC_ADDR = 0xC2020F08       # framing descriptor (task base +8)
 RECT_ADDR = 0xC2020F28       # viewfinder rect, 4 floats
 
@@ -164,7 +189,7 @@ FRAGMENTS = [
         push {{r4, r5, lr}}
         mov r4, r0
         mov r5, r1
-        bl #{_GS:#x}
+        bl #{toplcd_host.BLOCK:#x}
         cbz r0, gs_err
         movw r2, #{_CFG}
         add r0, r2
@@ -183,6 +208,24 @@ FRAGMENTS = [
         movs r2, #4
         b.w #{DISPATCH:#x}
     """),
+    (XMP_WRAP, 56, "grid xmp wrap", f"""
+        push {{r4, r5, r6, lr}}
+        mov r5, r0
+        bl #{STOCK_XMP_APPEND:#x}
+        bl #{_GS:#x}
+        cbz r0, x_done
+        movw r2, #{_TABLE}
+        ldr r2, [r0, r2]
+        cbz r2, x_done
+        ldr r3, [r2, #16]
+        cbz r3, x_done
+        ldr r0, [r2, #8]
+        mov r1, r5
+        mov r2, r4
+        blx r3
+    x_done:
+        pop {{r4, r5, r6, pc}}
+    """),
 ]
 
 
@@ -197,7 +240,7 @@ def assemble_fragments(ks):
 
 
 def hook_patches(ks):
-    """(addr, expected, replacement, name) for the 4 hook sites."""
+    """(addr, expected, replacement, name) for the 5 hook sites."""
     def enc(asm, addr):
         code, _ = ks.asm(asm, addr=addr)
         return bytes(code)
@@ -206,11 +249,15 @@ def hook_patches(ks):
     assert len(frame) == 4
     crop = enc(f"bl #{CROP_STUB:#x}\n", CROP_HOOK)
     assert len(crop) == 4
+    xmp = enc(f"bl #{XMP_WRAP:#x}\n", XMP_HOOK)
+    assert len(xmp) == 4
     patches = [
         (FRAME_HOOK, HOOK_OLD[FRAME_HOOK], frame,
          "grid frame hook (descriptor rewrite before stock copy)"),
         (CROP_HOOK, HOOK_OLD[CROP_HOOK], crop,
          "grid crop hook (display program wrapper)"),
+        (XMP_HOOK, HOOK_OLD[XMP_HOOK], xmp,
+         "grid xmp hook (crd closing append, then xmp_fn)"),
     ]
     for hook, which in ((SUPPRESS_HOOK_H, 0), (SUPPRESS_HOOK_V, 1)):
         code = enc(f"movs r1, #{which}\nbl #{SUPPRESS:#x}\n"
@@ -229,7 +276,8 @@ def check_branches(fragments):
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
     ranges = [(a, a + len(c)) for a, c, _n in fragments]
     allowed = {STOCK_FRAME_COPY, STOCK_CROP, STOCK_UINT2FLOAT,
-               menu_host.F_GETSTATE}
+               STOCK_XMP_APPEND, menu_host.F_GETSTATE,
+               toplcd_host.BLOCK}
     for code, base in [(c, a) for a, c, _n in fragments]:
         for insn in md.disasm(code, base):
             mn = insn.mnemonic
