@@ -783,7 +783,7 @@ callback_stub:
 """
 
 # Loader body. r6 = client struct throughout load_attempt; r4 = locals.
-# Boot wait (current batch release-f2108f45, 2026-12-19;
+# Boot wait (since release-f2108f45, 2026-12-19;
 # supersedes release-64a6374b, whose fixed 5000 ms wait is
 # history): no fixed delay.  r7 = attempt 1..131,
 # 100 ms stock task delay between attempts (nominal checks
@@ -3853,6 +3853,8 @@ bc2_done:
         "toplcd tl_state_get moved; update slow_dial_host"
     assert _tl_labels["tl_flush"] == slow_dial_host.TL_FLUSH, \
         "toplcd tl_flush moved; update slow_dial_host"
+    assert _tl_labels["tl_block"] == toplcd_host.BLOCK, \
+        "toplcd tl_block moved; grid_set contract"
     dial_code = slow_dial_host.assemble_host(ks)
     assert slow_dial_host.BASE + len(dial_code) \
         <= grid_host.FRAME_STUB, \
@@ -3978,7 +3980,12 @@ bc2_done:
         (addr, bytes(len(code)), code,
          f"grid host fragment: {name} (stock-zero)")
         for addr, code, name in grid_frags
-    ] + grid_host.hook_patches(ks)
+    ]
+    grid_hook_patches = grid_host.hook_patches(ks)
+    static_patches += grid_hook_patches
+    grid_xmp_hook_code = next(
+        patch[2] for patch in grid_hook_patches
+        if patch[0] == grid_host.XMP_HOOK)
 
     # HUD host (Z7II arch 2026-12-17, hud_host.py): publish-
     # only producer + commit/traverse dispatch in the F cave
@@ -4448,7 +4455,7 @@ bc2_done:
         bytes(cave) + hook_code + bcave + ccave + dcave
         + ecave + fcave + gcave + input_hook_code
         + b"".join(patch[2] for patch in hud_hook_patches)
-        + lamp_hook_code
+        + lamp_hook_code + grid_xmp_hook_code
     ) & 0xFFFFFFFF
     img[RESIDENT_WORD - EG_BASE:RESIDENT_WORD - EG_BASE + 4] = \
         struct.pack("<I", resident)
@@ -4783,6 +4790,9 @@ bc2_done:
             "suppress_hooks": [hex(grid_host.SUPPRESS_HOOK_H),
                                hex(grid_host.SUPPRESS_HOOK_V)],
             "crop_hook": hex(grid_host.CROP_HOOK),
+            "xmp_hook": hex(grid_host.XMP_HOOK),
+            "xmp_wrap": hex(grid_host.XMP_WRAP),
+            "stock_xmp_append": hex(grid_host.STOCK_XMP_APPEND),
             "desc_addr": hex(grid_host.DESC_ADDR),
             "rect_addr": hex(grid_host.RECT_ADDR),
             "cfg_off": menu_host.GRID_CFG_OFF,
@@ -4791,7 +4801,8 @@ bc2_done:
                               "crop_fn(ctx,obj,desc)->int",
                               "ctx",
                               "suppress_fn(ctx,which,template)"
-                              "->count"],
+                              "->count",
+                              "xmp_fn(ctx,buf,meta_ctx)"],
             "cfg_bits": "bit0 aspect, bits1-2 ratio, bit3 crop, "
                         "bit4 grid, bits5-6 grid type",
             "fragments": [[hex(a), len(c), n]

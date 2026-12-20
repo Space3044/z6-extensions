@@ -26,7 +26,9 @@ detail; where any doc conflicts with code, code wins.
   original, fonts, every built package or other product, logs,
   captures and coordinates. A real built band package contains
   the builder's material in plaintext-equivalent form: own band
-  only, never distribute, commit or attach it anywhere. Each
+  only: never commit it, publish it, or attach it in public
+  channels; privately handing the builder their own package is
+  ordinary handover, not distribution. Each
   directory's `.gitignore` encodes this; do not weaken one to
   add a file.
 - **The agreed shutter frame is a public constant**, not a

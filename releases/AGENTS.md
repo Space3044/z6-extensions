@@ -8,8 +8,8 @@ the builder embeds an absolute local path in it. The repository is not
 git-initialised; .gitignore here states what a future commit must
 exclude, and nothing is committed, pushed or published without
 maintainer approval. Kept here as record: README.md (current
-batch, flashing, risk), this file, .gitignore, release-f2108f45/
-(current, with its own README.md; its binaries and
+batch, flashing, risk), this file, .gitignore, release-f2108f45/ (public baseline) and release-d5c35687/
+(current, each with its own README.md; binaries and
 loader-manifest.json may exist locally and stay excluded), and
 HISTORY.md. release-f2108f45 is the public baseline: batches
 before it have no directory in the repository and remain only as
@@ -17,30 +17,34 @@ entries in the history list, while batches published after the
 baseline keep their directories here. Flash only the current batch;
 a superseded batch is not a rollback offer; recovery is stock.
 
-Current batch: release-f2108f45 (2026-12-19, resident
-0xdff4cec7, release-f2108f45/; EG162080.BIN 34,815,510 bytes,
-SHA-256 f2108f45dc0a115042ef3cef0976567adfa480ed8a83be6e0ba78886dd33631c).
-Boot wait: no fixed delay, 100 ms polling up to 131 checks,
-first 50 requiring the stock UI gate (0xC181F930) plus card
-ready, from check 51 (nominal 5.0 s) card only, to a nominal
-13.0 s; WL.LOG first line `LOADER S=NN` is the check count in
-hex, nominal wait (N-1) x 100 ms from the callback. Hooks:
-53 + 28 data differences. Packages: SLOW v8, SOUND v7, GRID v4,
-JOY v3, PIXEL v52, AF v16, REMOTE v11, LAMP v1, DEMO v4. DEMO is source-only developer material: never include it in a release or finished-user bundle, and do not instruct daily users to put it on the card; its batch checksum is only for verifying a local developer build.
-SOUND v7 decodes in the background,
-PIXEL v52 chunks in-camera marking I/O, REMOTE v11 writes no
-card log and wakes its task by state. GRID v4's six-row aspect
-subpage includes the crop mark (on by default): with the aspect
-frame on, after about 1.5 s of stable idle following a capture
-it patches each new NEF on card slot A in place, at the same
-length, into the NEF's embedded XMP (Adobe `crs:`) -- NEF only,
-JPEG unmarked, no card log; do not enable it together with
-pixel-shift shooting, and wait a few seconds after shooting
-before powering off or removing the card. NN varies by body, card and
-boot and guarantees no particular wait; loading is not function
-acceptance, and first use tests one package at a time. Never present
-loading, simulator output or an unobserved path as function
-verification.
+Current batch: release-d5c35687 (2026-12-20, resident
+0xdab468f7, release-d5c35687/; EG162080.BIN 34,815,510 bytes,
+SHA-256 d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548).
+**Untested on camera.** Boot wait: no fixed delay, 100 ms polling
+up to 131 checks, first 50 requiring the stock UI gate
+(0xC181F930) plus card ready, from check 51 (nominal 5.0 s) card
+only, to a nominal 13.0 s; WL.LOG first line `LOADER S=NN` is the
+check count in hex, nominal wait (N-1) x 100 ms from the callback.
+Hooks: 54 + 28 data differences. Packages: SLOW v8, SOUND v9,
+GRID v5, JOY v3, PIXEL v54, AF v16, REMOTE v11, LAMP v1, DEMO v4.
+DEMO is source-only developer material: never include it in a
+release or finished-user bundle, and do not instruct daily users
+to put it on the card; its batch checksum is only for verifying a
+local developer build. GRID v5's crop mark is generation-time:
+the firmware wrap on the stock crd writer's closing append calls
+the package xmp_fn, which guards everything fail-closed and
+appends the 372-byte Adobe crs crop from the capture record's
+CropArea rectangle -- NEF only, JPEG unmarked, no task or file
+rewrite, bursts and immediate power-off keep it. grid_set is
+INIT-usable via toplcd tl_block. SOUND v9 adds the interval mute
+task; PIXEL v54 unifies cancel (half press ignored before the
+first full press). Six packages differ from the baseline only in
+the header resident word. Extreme IPTC packets and in-camera
+rating/processing of marked files are real-camera test items.
+NN varies by body, card and boot and guarantees no particular
+wait; loading is not function acceptance, and first use tests one
+package at a time. Never present loading, simulator output or an
+unobserved path as function verification.
 
 Defective and intermediate batches are never flashed: 545b3044
 freezes when extended exposure is switched on; f152286a and the

@@ -6,9 +6,11 @@ EG `eg1620_038000.bi` (or the decrypted container it came from),
 stock `Z_30_0120.bin` (or its byte-exact EG), and any other official
 images or recovered table files the upstream EG route needs.
 `.gitignore` excludes everything except the docs; recovered tables
-are local material, never uploaded or shared. Nikon copyright; not project work, not
-under any project license, never tracked, never redistributed,
-never uploaded anywhere.
+are local material. Nikon copyright; not project work, not
+under any project license: never tracked in this repository and
+never published through public channels. The maintainer's own
+local use, and private handover to the maintainer themself, are
+not publication (see the scope note in the root AGENTS.md).
 
 Rules:
 - No decryption or key-recovery tool, and no key, for the Z6 EG

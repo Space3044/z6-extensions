@@ -2,13 +2,13 @@
 """Unicorn GRID.PATCH + grid host + multi-subpage tests.
 
 Package layer: INIT registration (scheme B: 1 main row, order
-390, group 1, 6 sub rows incl. v4 crop mark), GRID.CFG default/restore/bad-CRC/
+390, group 1, 6 sub rows incl. v5 crop mark), GRID.CFG default/restore/bad-CRC/
 write, menu value/action/
 choice preview+set, frame descriptor math for all ratios/types
 (aspect priority, gates, off), suppress counts, crop gates/fb
-adjust/validator restore.  v4: the Z6GRID worker task creation is mocked (name/callback/
-one signal asserted; the C loop itself is host-tested in
-test_grid_crop_host.c and never runs here), the tail carries
+adjust/validator restore.  v5: no task is created at all (the task mocks stay armed and
+must stay unused; the generation-time XMP handler is tested
+in test_grid_xmp_unicorn.py), the tail carries
 no GRID.LOG path at all, menu changes write only GRID.CFG,
 and crop gates are
 asserted by behaviour
@@ -287,7 +287,7 @@ class Run:
         assert self.call(LINK) == 1
         magic = struct.unpack_from(
             "<I", bytes(self.uc.mem_read(STATE, 4)))[0]
-        assert magic == 0x5A364734, hex(magic)  # 'Z6G4'
+        assert magic == 0x5A364735, hex(magic)  # 'Z6G5'
 
     def state_word(self, off):
         return struct.unpack_from(
@@ -299,7 +299,7 @@ class Run:
     def table(self):
         ptr = STATE + 0x160
         return struct.unpack_from(
-            "<IIII", bytes(self.uc.mem_read(ptr, 16)))
+            "<IIIII", bytes(self.uc.mem_read(ptr, 20)))
 
     def desc_fields(self):
         raw = bytes(self.uc.mem_read(DESC, 0x20))
@@ -369,23 +369,14 @@ def test_init_default():
     assert run.state_word(0x18) == 0 and run.state_word(0x24) == 1
     assert run.grid_sets[-1][0] == 0x20, run.grid_sets
     assert run.grid_sets[-1][1] == STATE + 0x160
-    frame, crop, ctx, suppress = run.table()
+    frame, crop, ctx, suppress, xmp = run.table()
     assert ctx == STATE
-    for fn in (frame, crop, suppress):
+    for fn in (frame, crop, suppress, xmp):
         assert LINK <= (fn & ~1) < LINK + len(GRID_TAIL), hex(fn)
-    # v4: mark default ON, Z6GRID task created + signalled once
-    assert run.state_word(0x170) == 1
-    client = run.task["client"]
-    assert run.state_word(0x178) == client
-    assert bytes(run.uc.mem_read(client + 0x50, 8)) == b"Z6GRID\0\0"
-    cb, mask = struct.unpack("<II", run.uc.mem_read(client + 0x2C, 8))
-    assert LINK <= (cb & ~1) < LINK + len(GRID_TAIL) and mask == 1
-    assert run.task["signal"] == (client, 1)
-    # ops table: ctx + 10 thumb wrappers inside the tail
-    ops = struct.unpack("<11I", run.uc.mem_read(STATE + 0x1A0, 44))
-    assert ops[0] == STATE
-    assert all(LINK <= (o & ~1) < LINK + len(GRID_TAIL) and o & 1
-               for o in ops[1:]), ops
+    # v5: mark default ON, xmp_fn registered, no task created
+    assert run.state_word(0x174) == 1
+    assert xmp & 1
+    assert run.task == {}, run.task
     print("init default ok")
 
 
@@ -404,10 +395,10 @@ def test_config_restore_and_bad():
     run2.init()
     assert run2.state_word(0x14) == 0 and run2.state_word(0x20) == 0
     assert run2.state_word(0x28) == 0
-    assert run.state_word(0x170) == 1     # legacy 0 = mark ON
+    assert run.state_word(0x174) == 1     # legacy 0 = mark ON
     run3 = Run(cfg=cfg_bytes(1, 0, 0, 0, 1, mark=2))
     run3.init()
-    assert run3.state_word(0x170) == 0    # persisted OFF
+    assert run3.state_word(0x174) == 0    # persisted OFF
     print("config restore/bad ok")
 
 
@@ -424,7 +415,7 @@ def test_menu_actions():
     assert run.state_word(0x14) == 1
     assert cfgw()[-1] == cfg_bytes(1, 0, 0, 0, 1), run.writes
     # no card log: no GRID.LOG path anywhere in the tail
-    # (worker included), and the menu writes GRID.CFG only
+    # and the menu writes GRID.CFG only
     assert b"GRID.LOG" not in GRID_TAIL
     assert run.writes[-1] == cfg_bytes(1, 0, 0, 0, 1), run.writes
     assert all(b"GRID.LOG" not in path for path, _f in run.opens), \
@@ -461,7 +452,7 @@ def test_menu_actions():
     # crop mark row: ON -> OFF persists byte9=2, back ON byte9=1
     assert read_ascii(run, run.call(subs[3][3], STATE)) == "ON"
     run.call(subs[3][4], STATE)
-    assert run.state_word(0x170) == 0
+    assert run.state_word(0x174) == 0
     assert cfgw()[-1] == cfg_bytes(1, 3, 1, 1, 1, mark=2)
     assert read_ascii(run, run.call(subs[3][3], STATE)) == "OFF"
     run.call(subs[3][4], STATE)
@@ -500,7 +491,7 @@ def test_menu_actions():
 def test_frame_descriptor():
     run = Run()
     run.init()
-    frame, _crop, ctx, suppress = run.table()
+    frame, _crop, ctx, suppress, _xmp = run.table()
     x0, y0, w, h = 10, 20, 1024, 680
     for idx in range(4):
         run.set_state(0x14, 1)
@@ -599,7 +590,7 @@ def test_frame_descriptor():
 def test_crop():
     run = Run()
     run.init()
-    _frame, crop, ctx, _sup = run.table()
+    _frame, crop, ctx, _sup, _xmp = run.table()
     obj = HEAP + 0x9000
     desc = HEAP + 0x9100
     fb0, fb1 = 0xC1900000, 0xC1910000
@@ -845,7 +836,7 @@ def test_firmware_dispatch():
     run = Run()
     run.init()
     del run.mocks[grid_host.GRID_SET]  # real firmware grid_set
-    state = HEAP + 0xA000
+    state = 0xC1A00000  # camera RAM: tl_block checks 0xc nibble
     meta = state + menu_host.OWN_META_OFF
     run.uc.mem_write(state, bytes(menu_host.HOST_STATE_SIZE))
     run.uc.mem_write(state, struct.pack("<I", menu_host.STATE_MAGIC))
@@ -883,8 +874,17 @@ def test_firmware_dispatch():
     run.uc.reg_write(UC_ARM_REG_R7, tmpl)
     run.call(grid_host.SUPPRESS, 0, 0)
     assert seen["n"] == 4 and run.uc.reg_read(UC_ARM_REG_R9) == 3
-    # no menu state -> grid_set ERR_STATE, frame stock path
+    # pre-finalize block only (+0x24, INIT timing): grid_set
+    # registers through tl_block, dispatch stays published-only
     run.uc.mem_write(0xC18335A4 + 0x28, struct.pack("<I", 0))
+    run.uc.mem_write(0xC18335A4 + 0x24, struct.pack("<I", state))
+    assert run.call(grid_host.GRID_SET, 0x55, table) == 0
+    tbl = struct.unpack_from("<I", bytes(run.uc.mem_read(
+        state + menu_host.GRID_TABLE_OFF, 4)))[0]
+    assert tbl == table
+    assert run.call(grid_host.FRAME_STUB, 1, DESC) == 0xF00D
+    # no menu state at all -> grid_set ERR_STATE, frame stock
+    run.uc.mem_write(0xC18335A4 + 0x24, struct.pack("<I", 0))
     assert run.call(grid_host.GRID_SET, 1, table) == 3
     assert run.call(grid_host.FRAME_STUB, 1, DESC) == 0xF00D
     print("firmware dispatch ok")

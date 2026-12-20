@@ -20,10 +20,10 @@ loader 本体、全部宿主 API、固件静态改动、包格式与打包工具
 API 签名、地址表与注意事项见 [AGENTS.md](AGENTS.md)。每个接口在功能包中的
 实际使用示例的索引见 [`../docs/API-EXAMPLES.md`](../docs/API-EXAMPLES.md)。
 
-**现行批次**：`release-f2108f45`
+**现行批次**：`release-d5c35687`
 （`EG162080.BIN` 34,815,510 字节，SHA-256
-`f2108f45dc0a115042ef3cef0976567adfa480ed8a83be6e0ba78886dd33631c`，
-resident 指纹 `0xdff4cec7`；53 个钩子点、28 处数据差异）。
+`d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`，
+resident 指纹 `0xdab468f7`；54 个钩子点、28 处数据差异）。
 模拟器与 Unicorn 的结果不等于真机验证，见「限制」一节。
 
 ## 安全说明
@@ -120,7 +120,7 @@ Unicorn 指令级测试，只依赖 loader 本体；需要功能包的测试随�
 | 文件 | 作用 |
 | --- | --- |
 | `run.sh` | 测试入口：先打包样例包夹具，再依次运行下列全部测试。 |
-| `audit_hooks.py` | 钩子与数据差异审计：逐项核对构建产物相对原厂的 53 个钩子点与 28 处数据差异，防止未声明的改动混入。 |
+| `audit_hooks.py` | 钩子与数据差异审计：逐项核对构建产物相对原厂的 54 个钩子点与 28 处数据差异，防止未声明的改动混入。 |
 | `test_loader_unicorn.py` | loader 本体：扫描、校验、加载与坏包拒绝。 |
 | `test_slow_unicorn.py` | 慢门宿主的固件侧代码。 |
 | `test_tab_icon_unicorn.py` | 第八页签图标注入与查找，共 35 项。 |
@@ -197,11 +197,11 @@ Unicorn 指令级测试，只依赖 loader 本体；需要功能包的测试随�
 ### `tests/audit_hooks.py`（静态差异审计，无参数）
 
 - 用途：枚举基础 `loader-eg.bin` 相对原厂的全部差异，逐项核对
-  **53 个钩子点、28 处数据差异与 7 个代码空洞**，并检查被覆盖
+  **54 个钩子点、28 处数据差异与 7 个代码空洞**，并检查被覆盖
   的原厂字节为整指令、跳板返回目标、input 与快门字面量、三个
   已退役诊断钩子已回原厂。未声明的改动混入即非零退出。审计对象
   是不含字库尾巴的基础 EG，故字库尾巴的两个字体表指针
-  （`0x103FCA94/98`）不在 53/28 之内，由字库构建自身的断言覆盖。
+  （`0x103FCA94/98`）不在 54/28 之内，由字库构建自身的断言覆盖。
 - 命令：先构建 loader，再
   `Z6_STOCK_EG=/path/eg1620_038000.bi Z6_BUILD_DIR=build python3 tests/audit_hooks.py`
   （无命令行参数；依赖 capstone）。通常随 `tests/run.sh` 运行。
@@ -270,8 +270,8 @@ python3 src/build_release.py \
 
 | 产物 | 说明 |
 | --- | --- |
-| `EG162080.BIN` | 发行固件（34,815,510 字节；本批次 SHA-256 `f2108f45dc0a115042ef3cef0976567adfa480ed8a83be6e0ba78886dd33631c`，resident `0xdff4cec7`）。这是修改过的原厂固件，不可再分发。 |
-| `loader-eg.bin` | 不含字库尾巴的基础 EG（SHA-256 `f732ce2af207b4b9fb302ff7e07aef9751c0fa4bb20361f8dffab154ec87f479`，基础 resident `0x288a1f18`），中间产物与测试输入。 |
+| `EG162080.BIN` | 发行固件（34,815,510 字节；本批次 SHA-256 `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`，resident `0xdab468f7`）。这是修改过的原厂固件，不经公开渠道再分发。 |
+| `loader-eg.bin` | 不含字库尾巴的基础 EG（SHA-256 `936f36e6712547262aa1b8fb09406f4264c003a3d95c6fa30f87b52578cd8b0f`，基础 resident `0x39c3dcb7`），中间产物与测试输入。 |
 | `loader-manifest.json` | 宿主地址与布局清单，功能包构建时读取；地址以此文件为准。 |
 | `release-manifest.json` | 发行批次清单（含输入校验值与 resident）。 |
 | `OFL-Noto-CJK.txt` | 随字库尾巴附带的 Noto OFL 许可证。 |
@@ -431,7 +431,7 @@ Z6_STOCK_EG=/path/eg1620_038000.bi sh tests/run.sh
   限制见 [FIRMWARE.md](FIRMWARE.md)。
 - **包 INIT 时机**：菜单 RAM 块在 INIT 时可能不存在，宿主 API 须
   懒注册。
-- 输出的 EG 是修改过的原厂固件，不可再分发。
+- 输出的 EG 是修改过的原厂固件，不经公开渠道再分发；私下交维护者本人不在此列。
 
 ## 许可证与署名
 

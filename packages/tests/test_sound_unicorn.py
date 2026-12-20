@@ -2,7 +2,7 @@
 """Discrete-event Unicorn test of the Z6 sound consumer host.
 
 Runs the REAL bytes from loader-eg.bin (current resident, C cave
-sound host) plus the real SOUND.PATCH v7 TAIL.  Nothing is spliced
+sound host) plus the real SOUND.PATCH v9 TAIL.  Nothing is spliced
 over the EG image: the old harness assembled sound_host.py over
 loader-eg.bin and therefore did not test the shipped bytes
 (test-harness-design.md section 3.3); that flaw is removed and the
@@ -56,6 +56,12 @@ The core au_diag counters (idx 0..7: trig/fin/busy/trunc/wd/
 replay/ev6/cons) are kept and asserted throughout; the removed
 diagnostics are asserted absent (no SOUND.LOG file after menu
 operations) rather than merely untested.
+
+v9's Z6SNDIV interval poll task is only recognised here:
+creation shape and its one finalize signal are asserted, its
+never-returning loop is never scheduled (the GRID worker
+precedent) -- the loop itself runs in
+test_sound_interval_unicorn.py.  It writes no card file.
 """
 import hashlib
 import heapq
@@ -273,6 +279,8 @@ class Harness:
         self.worker_latched = False
         self.worker_runs = 0
         self.worker_signals = 0
+        self.interval_client = None
+        self.interval_signals = 0
         self.worker_delay_ms = 0.0
         self.delays = []            # task-delay ms, in order
         self.delay_hook = None      # fn(h) inside a task delay
@@ -355,6 +363,16 @@ class Harness:
 
     # -- consumer task ---------------------------------------------
     def _signal(self, client, bits):
+        if self.interval_client is not None and \
+                client == self.interval_client:
+            # Never scheduled here: the loop never returns.
+            self.interval_signals += 1
+            self.task_calls.append((self.now, "interval_signal",
+                                    client, bits))
+            if bits != 1:
+                self.violations.append(
+                    f"interval signal bits={bits}")
+            return
         if self.worker_client is not None and \
                 client == self.worker_client:
             self.worker_signals += 1
@@ -604,11 +622,12 @@ class Harness:
             name = self.cstr(r[1])
             self.task_calls.append((self.now, "event_create",
                                     r[0], name))
-            if name not in ("Z6SOUND", "Z6SNDLD"):
+            if name not in ("Z6SOUND", "Z6SNDLD", "Z6SNDIV"):
                 self.violations.append(f"event name {name!r}")
             # host checks handle > 0 signed: keep it small positive
             handle = 0 if self.event_create_fail else \
-                (0x1004 if name == "Z6SNDLD" else 0x1000)
+                (0x1004 if name == "Z6SNDLD" else
+                 0x1008 if name == "Z6SNDIV" else 0x1000)
             self.event_create_fail = False
             uc.mem_write(r[0], struct.pack("<I", handle))
             ret = handle
@@ -622,28 +641,33 @@ class Harness:
             self.task_calls.append((self.now, "task_create", client,
                                     entry, desc, cb, mask, name))
             worker = name == "Z6SNDLD"
+            interval = name == "Z6SNDIV"
             cb_ok = (TAIL_BASE <= (cb & ~1) < TAIL_BASE + 0x10000
-                     if worker else
+                     if worker or interval else
                      0x10D497FA <= (cb & ~1) < 0x10D4A000)
             if entry != 0x10170CED or desc != client + 0x40 or \
                     mask != 1 or not (cb & 1) or not cb_ok or \
-                    name not in ("Z6SOUND", "Z6SNDLD"):
+                    name not in ("Z6SOUND", "Z6SNDLD", "Z6SNDIV"):
                 self.violations.append(
                     f"task_create entry={entry:#x} desc={desc:#x} "
                     f"cb={cb:#x} mask={mask} name={name!r}")
             if worker:
                 self.worker_client = client
                 self.worker_cb = cb
+            elif interval:
+                self.interval_client = client
             else:
                 self.client = client
                 self.consumer_cb = cb   # captured from client+0x2c
             uc.mem_write(client, struct.pack(
-                "<I", 0x2004 if worker else 0x2000))
+                "<I", 0x2004 if worker else
+                0x2008 if interval else 0x2000))
             ret = 1 if self.task_create_fail else 0
             self.task_create_fail = False
         elif addr == TASK_START:
             self.task_calls.append((self.now, "task_start", r[0]))
-            if r[0] not in (self.client, self.worker_client):
+            if r[0] not in (self.client, self.worker_client,
+                            self.interval_client):
                 self.violations.append(f"task_start {r[0]:#x}")
             ret = 0
         elif addr == TASK_SIGNAL:
@@ -1065,11 +1089,14 @@ def test_boot_first_shot():
     check(desc[0x10:0x18] == b"Z6SOUND\0", "client name Z6SOUND")
     check(struct.unpack("<i", h.uc.mem_read(client + 0x5C, 4))[0] == -1,
           "client+0x5c = -1")
-    # load task created in INIT, signalled at finalize, host
-    # consumer created by its stage, then the first shot
+    # load task then interval task created in INIT, both
+    # signalled at finalize, host consumer created by the load
+    # task's stage, then the first shot
     check([c[1] for c in h.task_calls] ==
           ["event_create", "task_create", "task_start",
-           "worker_signal", "event_create", "task_create",
+           "event_create", "task_create", "task_start",
+           "interval_signal", "worker_signal",
+           "event_create", "task_create",
            "task_start", "signal"],
           f"task API order {h.task_calls}")
     h.finish_sound()
@@ -1843,7 +1870,7 @@ def test_menu_preview_and_switch():
              "A:\\SHUTTER\\3.WAV": b"not a wav at all........"}
     h = Harness(files)
     check(h.init() == 1, "init")
-    check(h.state_word(0) == 0x5A365537, "magic Z6U7")
+    check(h.state_word(0) == 0x5A365539, "magic Z6U9")
     d = h.desc_fields()
     check(d["order"] == 400 and d["summary"] == 0, f"desc {d}")  # 快门声 main row
     # label is a {cn,en} pointer table (flags bit1)
@@ -2544,8 +2571,11 @@ def test_deferred_boot_load():
     check(opens(h) == 1 and h.host_state() == 255
           and h.state_word(0x14) == 0 and bufs(h) == (0, 0),
           "INIT: probe only, no decode/stage/buffer")
-    check([n for _p, n in h.allocs] == [0x60],
-          f"INIT allocs are the task client only {h.allocs}")
+    check([n for _p, n in h.allocs] == [0x60, 0x60],
+          f"INIT allocs are the two task clients only {h.allocs}")
+    check(h.interval_client is not None
+          and h.interval_signals == 0,
+          "INIT: interval task created, not signalled")
     w = h.worker_client
     check(bytes(h.uc.mem_read(w + 0x50, 12)) == b"Z6SNDLD\0\0\0\0\0"
           and struct.unpack("<i", h.uc.mem_read(w + 0x5C, 4))[0] == -1
@@ -2574,11 +2604,16 @@ def test_deferred_boot_load():
     h.finish_sound()
     check(bufs(h) == (0, 0), "playback holds no package buffer")
 
-    # OFF at boot: no task, no buffer, stock audio untouched.
+    # OFF at boot: no load task, no buffer, stock audio
+    # untouched; the interval task exists (sound can be switched
+    # on later) and was signalled once at finalize.
     h = Harness({"A:\\SHUTTER\\1.WAV": data})
     h.init()
-    check(h.worker_client is None and not h.task_calls
-          and bufs(h) == (0, 0), "OFF boot creates nothing")
+    check(h.worker_client is None and h.client is None
+          and h.interval_client is not None
+          and h.interval_signals == 1
+          and bufs(h) == (0, 0),
+          "OFF boot: interval task only, signalled once")
 
     # Task creation failure: finalize decodes synchronously (v6).
     h = Harness(dict(files))

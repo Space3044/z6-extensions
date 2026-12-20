@@ -4,9 +4,9 @@
 
 未经 Nikon 认证，与 Nikon 无任何关系。仅适用于 **Nikon Z6、固件 C 3.80**。刷机有使相机无法开机的可能，先读「风险与恢复」。
 
-当前批次 `release-f2108f45`（2026-12-19，resident `0xdff4cec7`；`EG162080.BIN` 34,815,510 字节，SHA-256 `f2108f45dc0a115042ef3cef0976567adfa480ed8a83be6e0ba78886dd33631c`）。只刷现行批次，固件与功能包不得混批。
+当前批次 `release-d5c35687`（2026-12-20，resident `0xdab468f7`；`EG162080.BIN` 34,815,510 字节，SHA-256 `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`）。只刷现行批次，固件与功能包不得混批。
 
-本仓库只有源码与文档：不含 Nikon 固件、密钥与蓝牙认证材料，不分发修改过的固件。
+本仓库只有源码与文档：不含 Nikon 固件、密钥与蓝牙认证材料。已发布的成品见 <https://z6.onfoyo.de5.net/>。
 
 ## 功能
 
@@ -15,10 +15,10 @@
 | 功能 | 内容 |
 | --- | --- |
 | SLOW v8 扩展曝光 | 快门过 30 秒后增加 60–900 秒十档再到 Bulb/Time，实曝与 EXIF 为真实秒数；肩屏倒计时；开关记住状态 |
-| SOUND v7 快门声 | 卡上自备 WAV（5 槽、五档音量、列表预览）；长曝光开始与结束各一声。包内不含音频 |
-| GRID v4 辅助线与画幅 | 2×2／3×3／4×4／0.618 辅助线；21:9、65:25、4:3、2.35:1 画幅框与框外遮挡；裁切标记默认开：画幅开着拍 NEF，约 1.5 秒空闲后裁切框写入内嵌 XMP（RAW 不动，Lightroom／ACR 导入按比例显示且可恢复）。只 NEF、只卡槽 A，JPEG 不标；勿与像素变化同时开，拍完等几秒再关机拔卡 |
+| SOUND v9 快门声 | 卡上自备 WAV（5 槽、五档音量、列表预览）；长曝光开始与结束各一声；原厂间隔拍摄进行中或暂停时自动静音、结束恢复。包内不含音频 |
+| GRID v5 辅助线与画幅 | 2×2／3×3／4×4／0.618 辅助线；21:9、65:25、4:3、2.35:1 画幅框与框外遮挡；裁切标记默认开：画幅开着拍 NEF，裁切框在照片元数据生成时写入内嵌 XMP（RAW 不动，Lightroom／ACR 导入按比例显示且可恢复；连拍与拍完立刻关机均保留）。JPEG 不标；与像素变化同时开时每张系列照片也带裁切标记 |
 | JOY v3 摇杆操作 | 主菜单与回放中以副选择器移动与确认 |
-| PIXEL v52 像素变化拍摄 | 防抖微移自动拍 4／8／16／32 张 NEF，机内标定、写入组标记，合成在电脑端（[`tools/pixel-merge-pc/`](tools/pixel-merge-pc/)） |
+| PIXEL v54 像素变化拍摄 | 防抖微移自动拍 4／8／16／32 张 NEF，机内标定、写入组标记，合成在电脑端（[`tools/pixel-merge-pc/`](tools/pixel-merge-pc/)） |
 | AF v16 对焦扩展 | 手动对焦距离、AF-C 绿框与增强、3D 跟踪、陷阱对焦、自动拍摄。不自做识别模型，视频不插手 |
 | REMOTE v11 遥控快门 | 相机侧蓝牙广播与认证放行，客户端经约定帧触发快门、连发排队，并可推送位置与时间；手环与电脑客户端在 [`clients/`](clients/) |
 | LAMP v1 存储卡指示灯 | 机背绿灯开关，默认开、记住状态。关后应先关机再拔卡 |
@@ -34,7 +34,7 @@
 
 功能包（[`packages/`](packages/)）互相独立，只放需要的；包不在或开关关闭时为原厂行为。九个包均不含 Nikon 代码。固件与功能包必须同批次（resident 指纹绑定），混批的包会被拒绝。
 
-规模：53 处钩子、28 处数据差异、7 个代码空洞，另加字库尾巴，全部登记并审计。地址为 C 3.80 硬编码带原字节断言，其他版本构建时即失败。
+规模：54 处钩子、28 处数据差异、7 个代码空洞，另加字库尾巴，全部登记并审计。地址为 C 3.80 硬编码带原字节断言，其他版本构建时即失败。
 
 ## 要求
 
@@ -44,7 +44,7 @@
 
 ## 路径一：直接使用
 
-自备官方固件、在本机生成。目前没有发布 ZIP，修改过的固件含原厂固件、不得再分发。完整步骤见 [`tools/host-builder/README.md`](tools/host-builder/README.md)，概要：
+自备官方固件、在本机生成；已发布的成品见 <https://z6.onfoyo.de5.net/>。完整步骤见 [`tools/host-builder/README.md`](tools/host-builder/README.md)，概要：
 
 1. 下载 Z6 C 3.80 与 Z30 C 1.20，核对校验值。原厂 `Z_6_0380.bin` 是唯一的恢复文件，刷机前必须备好。
 2. 取得 Z6 主程序（EG）。本仓库不提供解密工具或密钥；公开路线为 WonderLantern 的 [nikon-fw-key-tool](https://github.com/WonderLantern/nikon-fw-key-tool)（GPL-3.0），从自备的若干官方镜像恢复容器表（另需 NumPy），解密后取出 `eg` 模块并核对哈希。本项目实际所用的四个镜像见 [`firmware/README.md`](firmware/README.md)。恢复出的表文件不应上传或分享。
@@ -69,7 +69,7 @@ pip install -r requirements.txt
 python3 build_packages.py --stock-eg /path/eg1620_038000.bi --out-dir build
 ```
 
-参数、测试与契约见各目录文档。干净重建应与 [`releases/release-f2108f45/SHA256SUMS`](releases/release-f2108f45/SHA256SUMS) 相符（例外见 releases 说明）；不符先查明原因，不得改清单迁就产物。
+参数、测试与契约见各目录文档。干净重建应与 [`releases/release-d5c35687/SHA256SUMS`](releases/release-d5c35687/SHA256SUMS) 相符（例外见 releases 说明）；不符先查明原因，不得改清单迁就产物。
 
 新功能先读 [`packages/REGISTRY.md`](packages/REGISTRY.md) 与 [`loader/FIRMWARE.md`](loader/FIRMWARE.md) 的资源总账，模板看 `packages/demo/`。
 
@@ -125,5 +125,5 @@ python3 build_packages.py --stock-eg /path/eg1620_038000.bi --out-dir build
 | 机制参考 JKWTCN/z7ii-extensions | MIT |
 | 快门声录音（不入库） | 各自许可，见 [`packages/sound/ATTRIBUTION.md`](packages/sound/ATTRIBUTION.md)；Canon AE-1 为 CC BY-NC 4.0 |
 | nikon-fw-key-tool（仓库之外） | GPL-3.0 |
-| Nikon 固件 | Nikon 所有；修改产物仅供自有相机，不得再分发 |
-| 客户端本地输入（认证材料、小米固件与原厂表盘、第三方原包、字体） | 不在仓库内，不在 MIT 范围内；构建产物含构建者自己的本地输入，不得分发 |
+| Nikon 固件 | Nikon 所有（原厂固件不在仓库内） |
+| 客户端本地输入（认证材料、小米固件与原厂表盘、第三方原包、字体） | 不在仓库内，不在 MIT 范围内；构建产物含构建者自己的本地输入 |

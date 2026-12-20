@@ -65,6 +65,7 @@ RESIDENT_PARTS = [
     (0x102F435A, 0x102F435A + 4),   # HUD commit hook
     (0x102973BE, 0x102973BE + 4),   # HUD traverse hook
     (0x101E5352, 0x101E5352 + 4),   # access-lamp light-on hook
+    (0x10194902, 0x10194902 + 4),  # grid xmp crd closing hook
 ]
 
 

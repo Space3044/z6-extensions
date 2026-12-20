@@ -10,7 +10,7 @@ else grid on = pattern, else OFF.  Value column is 80 px =
 values are short forms (21:9 / 2.6 / 4:3 / 2.35, .618) while
 choice lists keep the full 65:25 / 2.35:1 / 0.618; the old
 ratio+ and type> markers are dropped (they overflowed, and
-mask/priority are visible in the subpage).  The firmware holds only four hooks, dispatch and
+mask/priority are visible in the subpage).  The firmware holds only five hooks, dispatch and
 ``grid_set``; the frame/crop/guide logic is here, registered as
 a handler table.  No package means the stock path, untouched.
 
@@ -20,20 +20,23 @@ only frame plus mask show and the guides wait.
 Settings persist in ``Z6\\GRID.CFG``; default frame/guides
 OFF, ratio 21:9, pattern 3x3.
 
-v4 (2026-12-19; crop mark added in v3, its diagnostic log
-removed here after camera verification):
+v5 (generation-time crop mark):
 裁切标记 / NEF crop mark, group 1 sixth row (order 350, after
-框外遮挡).  Package-only, no new hook: an own worker task
-``Z6GRID`` (the repository's first always-on sleep loop) polls
-the stock capture-busy bytes and the full shutter press, and
-after 1.5 s of stable idle diffs DCIM against the baseline
-taken on activation and patches each new NEF's embedded XMP
-in place with the Adobe crs: crop.  Logic and contracts in
-crop_core.h/.c; this file keeps the menu row, GRID.CFG byte 9,
-task creation and the stock-call wrappers.  No card log (same
-rule as PIXEL/AF/REMOTE): GRID.LOG is never created, written
-or touched and an old one on the card is left alone; apart
-from GRID.CFG the only files opened are the NEFs being marked.
+框外遮挡).  The firmware XMP wrapper calls this package's
+handler-table +16 xmp_fn right after the stock crd: writer
+closed its Description in the bounded in-memory buffer, before
+the XMP packet or any file exists; with frame and mark on it
+appends the 372-byte Adobe crs: crop through the stock append,
+coordinates from this photo's own capture-record CropArea
+rectangle.  Logic and guards in crop_core.h/.c; this file keeps
+the menu row, GRID.CFG byte 9 and the handler wrapper.  No
+worker task, no polling, no DCIM scan, no file rewrite, no card
+log; GRID.CFG is the only file this package opens.  Every
+guard is fail-closed: off, absent or unexpected layout means
+the stock text byte for byte.  The mark is written when each
+photo's metadata is generated, so bursts, immediate power-off
+and card removal keep it; a ratio changed while frames are
+still queued applies to frames generated after the change.
 Mark defaults ON:
 CFG byte 9 is 0 = legacy/unset (ON), 1 = ON, 2 = OFF, so an
 old GRID.CFG gains the mark without a menu visit and the row
@@ -49,8 +52,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent
                        / "common"))
-from package_common import (CLOCK_NOW, F_CLOSE, F_LSEEK, F_MALLOC,
-                            F_OPEN, F_READ, F_SCANDIR, F_WRITE,
+from package_common import (F_CLOSE, F_OPEN, F_READ, F_WRITE,
                             _label_table_asm, _udiv, build_tail,
                             check_labels, desc_helpers, pack)  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]
@@ -58,11 +60,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]
 from meta_section import PKG_GRID  # noqa: E402
 
 CONFIG = dict(
-    file="GRID.PATCH", version=4,
+    file="GRID.PATCH", version=5,
     pkg=PKG_GRID, name="GRID", order_key=390, summary_prio=0,
     flags=0x103,
     label=("画幅与辅助线", "Aspect ratio and grid"),
-    magic_ok=0x5A364734,    # 'Z6G4'
+    magic_ok=0x5A364735,    # 'Z6G5'
     magic_full=0x5A364746,  # 'Z6GF'
     magic_bad=0x5A364742)   # 'Z6GB'
 LABELS = {
@@ -77,18 +79,6 @@ STATE_SIZE = 512
 LABEL_TABLES = 7
 HERE = Path(__file__).resolve().parent
 MARKER = 0x4752504B                     # 'GRPK'
-# Stock C 3.80 (contracts: PIXEL pixel_pkg.py, camera-proven
-# there): capture idle bytes +1/+8/+0xe, capture-pending byte,
-# live input report word0 (full press normal/vertical mask),
-# task delay, task creation template/API.
-CAP_STATE, CAP_BYTE, SW0 = 0xC18B84E0, 0xC20AA8E3, 0xC1F90DF8
-FULL_MASK = 0x54000000
-TASK_DELAY = 0x10170CCA
-TASK_TEMPLATE, TASK_EVENT_CREATE = 0xC18FE314, 0x10171008
-TASK_CREATE, TASK_ENTRY = 0x10170BF6, 0x10170CEC
-TASK_START, TASK_SIGNAL = 0x10170D32, 0x10170D38
-TASK_DELETE, TASK_EVENT_DELETE = 0x10036048, 0x10052F20
-DCACHE_CLEAN = 0x101EBD3C
 
 
 def _grid_fns(man):
@@ -103,12 +93,9 @@ def _grid_fns(man):
     +0x40 (generic init), main 辅助线 +0x60, aspect subs
     +0x80/+0xa0/+0xc0, grid subs +0xe0/+0x100, choice descs
     +0x120/+0x140, handler table +0x160
-    (descs start at +0x40, handler table ends at +0x170).
-    Crop mark: +0x170 mark_on, +0x174 unused (v3's diagnostic
-    frame-drawn counter, removed in v4; the slot stays so no
-    later offset moves), +0x178 worker client,
-    +0x17c GrdWs malloc, +0x180 mark desc, +0x1a0 GrdOps
-    (11 words); state 512.
+    (descs start at +0x40; table +0 frame/+4 crop/+8 ctx/+12
+    suppress/+16 xmp, ends at +0x174).
+    Crop mark: +0x174 mark_on, +0x180 mark desc; state 512.
     GRID.CFG 12B: 'Z6GR', aspect, ratio, crop, grid, type,
     mark (0 legacy=ON, 1 ON, 2 OFF), CRC16/XMODEM BE over
     first 10B.  Default frame/guides OFF, mark ON,
@@ -269,7 +256,7 @@ grd_crop_action_fn:
     movs r0, #0
     pop.w {{r4, pc}}
 grd_mark_value_fn:
-    ldr r0, [r0, #0x170]
+    ldr r0, [r0, #0x174]
     cmp r0, #1
     bls.w grd_mval_ok
     movs r0, #0
@@ -280,11 +267,10 @@ grd_mval_ok:
 grd_mark_action_fn:
     push.w {{r4, lr}}
     mov r4, r0
-    ldr r0, [r4, #0x170]
+    ldr r0, [r4, #0x174]
     eor.w r0, r0, #1
-    str r0, [r4, #0x170]
+    str r0, [r4, #0x174]
     bl grd_changed
-    bl grd_ensure_worker
     movs r0, #0
     pop.w {{r4, pc}}
 grd_grid_switch_value_fn:
@@ -468,7 +454,7 @@ grd_boot:
     str r0, [r4, #0x20]
     movs r0, #1
     str r0, [r4, #0x24]
-    str r0, [r4, #0x170]
+    str r0, [r4, #0x174]
     bl grd_config_read
     ldr r0, [r4, #0x18]
     str r0, [r4, #0x30]
@@ -485,9 +471,10 @@ grd_boot:
     adr.w r1, grd_suppress_handler
     adds r1, #1
     str r1, [r0, #12]
+    adr.w r1, grd_xmp_handler
+    adds r1, #1
+    str r1, [r0, #16]
     bl grd_apply
-    bl grd_build_ops
-    bl grd_ensure_worker
     pop.w {{pc}}
 grd_crc16:
     @ r0 = ptr, r1 = len -> r0 = CRC-16/XMODEM
@@ -576,7 +563,7 @@ grd_config_read:
 grd_cfg_mark_off:
     movs r0, #0
 grd_cfg_mark_set:
-    str r0, [r4, #0x170]
+    str r0, [r4, #0x174]
     movs r0, #1
     str r0, [r4, #0x28]
 grd_cfg_done:
@@ -596,7 +583,7 @@ grd_config_write:
     strb r0, [sp, #7]
     ldr r0, [r4, #0x24]
     strb r0, [sp, #8]
-    ldr r0, [r4, #0x170]
+    ldr r0, [r4, #0x174]
     cmp r0, #0
     beq.w grd_cfgw_mark_off
     movs r0, #1
@@ -1063,7 +1050,7 @@ grd_crop_ok:
     @ preserve r0 (stock result 0)
     b.w grd_crop_done
 """
-    return asm + _crop_glue(call, mov32)
+    return asm + _xmp_glue(int(man["grid"]["stock_xmp_append"], 16))
 
 
 def _build_blob():
@@ -1111,307 +1098,34 @@ def _build_blob():
             if name == ".text":
                 blob = d[sec[4]:sec[4] + sec[5]]
         assert names == [".text"], f"only .text allowed: {names}"
-        fns = ("grd_worker", "grd_scan_cb")
+        fns = ("grd_xmp_fn",)
         assert blob and all(f in offs for f in fns), offs
         return blob, {f: offs[f] for f in fns}
 
 
-def _crop_glue(call, mov32):
-    """Crop-mark worker glue: GrdOps wrappers (every stock call behind
-    an r4-r11-preserving wrapper, PIXEL ops shape), task
-    creation (pix_ensure_worker shape, name Z6GRID, signalled
-    once at creation; the C loop never returns), scandir
-    callback trampoline, C blob.  Worker creation at INIT has
-    REMOTE/AF precedent; a failed creation is retried from the
-    mark menu row.  The workspace is malloc'd in the worker,
-    never in INIT."""
+def _xmp_glue(stock_append):
+    """Generation-time XMP wrapper + C blob.  The firmware
+    wrapper calls grd_xmp_handler(ctx, buf, meta_ctx) after the
+    stock crd closing tag; here r3 gains the stock bounded
+    append (manifest address, Thumb bit set) and control tail-
+    branches into the C core, which guards everything and does
+    no I/O.  AAPCS throughout: the C core preserves r4-r11."""
     blob, offs = _build_blob()
-    stubs = ""
-    for name in ("grd_worker", "grd_scan_cb"):
-        stubs += (f"c_{name}:\n    adr.w r12, grd_blob_lit\n"
-                  f"    ldr r12, [r12, #4]\n")
-        n = offs[name] + 1
-        while n:
-            stubs += f"    addw r12, r12, #{min(n, 4095)}\n"
-            n -= min(n, 4095)
-        stubs += "    bx r12\n"
-    ops = ("grd_ops_open_mode", "grd_ops_read", "grd_ops_write",
-           "grd_ops_seek", "grd_ops_close", "grd_ops_scandir",
-           "grd_ops_delay", "grd_ops_now", "grd_ops_config",
-           "grd_ops_busy")
-    build_ops = "".join(
-        f"    adr.w r0, {name}\n    adds r0, #1\n"
-        f"    str r0, [r5, #{4 + 4 * i}]\n"
-        for i, name in enumerate(ops))
-    wrap = "push.w {r4, r5, r6, r7, r8, r9, r10, r11, lr}"
-    unwrap = "pop.w {r4, r5, r6, r7, r8, r9, r10, r11, pc}"
+    stub = ("c_grd_xmp_fn:\n    adr.w r12, grd_blob_lit\n"
+            "    ldr r12, [r12, #4]\n")
+    n = offs["grd_xmp_fn"] + 1
+    while n:
+        stub += f"    addw r12, r12, #{min(n, 4095)}\n"
+        n -= min(n, 4095)
+    stub += "    bx r12\n"
     return f"""
-grd_build_ops:
-    @ r4 = state; GrdOps at +0x1a0, ctx first
-    add.w r5, r4, #0x1a0
-    str r4, [r5]
-{build_ops}    bx lr
-grd_ops_open_mode:
-    {wrap}
-    sub sp, #4
-    mov r0, r1
-    cmp r2, #0
-    beq.w grd_om_read
-    cmp r2, #2
-    beq.w grd_om_rw
-    movw r1, #0x302
-    b.w grd_om_go
-grd_om_rw:
-    movs r1, #2
-    b.w grd_om_go
-grd_om_read:
-    movs r1, #0
-grd_om_go:
-    movs r2, #0x20
-{call('r3', F_OPEN)}    add sp, #4
-    {unwrap}
-grd_ops_read:
-    {wrap}
-    sub sp, #12
-    mov r0, r1
-    mov r1, r2
-    mov r2, r3
-    add r3, sp, #4
-{call('r12', F_READ)}    cmp r0, #0
-    blt.w grd_read_fail
-    ldr r0, [sp, #4]
-    b.w grd_read_done
-grd_read_fail:
-    movs r0, #-1
-grd_read_done:
-    add sp, #12
-    {unwrap}
-grd_ops_write:
-    {wrap}
-    sub sp, #12
-    mov r0, r1
-    mov r1, r2
-    mov r2, r3
-    add r3, sp, #4
-{call('r12', F_WRITE)}    cmp r0, #0
-    blt.w grd_write_fail
-    ldr r0, [sp, #4]
-    b.w grd_write_done
-grd_write_fail:
-    movs r0, #-1
-grd_write_done:
-    add sp, #12
-    {unwrap}
-grd_ops_seek:
-    {wrap}
-    sub sp, #12
-    mov r0, r1
-    mov r1, r2
-    mov r2, r3
-    add r3, sp, #4
-{call('r12', F_LSEEK)}    cmp r0, #1
-    bne.w grd_seek_fail
-    ldr r0, [sp, #4]
-    b.w grd_seek_done
-grd_seek_fail:
-    movs r0, #-1
-grd_seek_done:
-    add sp, #12
-    {unwrap}
-grd_ops_close:
-    {wrap}
-    sub sp, #4
-    mov r0, r1
-{call('r3', F_CLOSE)}    add sp, #4
-    {unwrap}
-grd_ops_scandir:
-    {wrap}
-    sub sp, #4
-    mov r0, r1
-    mov r1, r2
-    adr.w r2, grd_scan_tramp
-    adds r2, #1
-{call('r3', F_SCANDIR)}    add sp, #4
-    {unwrap}
-grd_ops_delay:
-    {wrap}
-    sub sp, #4
-    mov r0, r1
-{call('r3', TASK_DELAY)}    add sp, #4
-    {unwrap}
-grd_ops_now:
-    {wrap}
-    sub sp, #12
-    add r0, sp, #4
-{call('r3', CLOCK_NOW)}    ldr r0, [sp, #8]
-    add sp, #12
-    {unwrap}
-grd_ops_config:
-    @ (ctx=state, out[3]) aspect, ratio, mark
-    ldr r2, [r0, #0x14]
-    str r2, [r1]
-    ldr r2, [r0, #0x18]
-    str r2, [r1, #4]
-    ldr r2, [r0, #0x170]
-    str r2, [r1, #8]
-    bx lr
-grd_ops_busy:
-    @ busy bytes +1/+8/+0xe in bits 0/8/16, bit24 capture
-    @ pending byte, bit25 full press (normal/vertical)
-{mov32('r1', CAP_STATE)}    ldrb r0, [r1, #1]
-    ldrb r2, [r1, #8]
-    orr.w r0, r0, r2, lsl #8
-    ldrb r2, [r1, #0xe]
-    orr.w r0, r0, r2, lsl #16
-{mov32('r1', CAP_BYTE)}    ldrb r2, [r1]
-    cmp r2, #0
-    beq.w grd_busy_sw
-    movw r2, #0
-    movt r2, #0x0100
-    orrs r0, r0, r2
-grd_busy_sw:
-{mov32('r1', SW0)}    ldr r2, [r1]
-{mov32('r1', FULL_MASK)}    tst.w r2, r1
-    beq.w grd_busy_done
-    movw r2, #0
-    movt r2, #0x0200
-    orrs r0, r0, r2
-grd_busy_done:
-    bx lr
-grd_scan_tramp:
-    @ FILESVC task: r0 = entry -> C grd_scan_cb(ws, entry)
-    mov r1, r0
-    adr.w r0, grd_state_lit
-    ldr r0, [r0, #4]
-    ldr r0, [r0, #0x17c]
-    cmp r0, #0
-    bne.w c_grd_scan_cb
-    movs r0, #0
-    bx lr
-grd_worker_cb:
-    @ Task callback: allocate the workspace once, then the C
-    @ loop (never returns; sleep-paced, see crop_core.c)
-    push.w {{r4, r5, lr}}
-    adr.w r4, grd_state_lit
-    ldr r4, [r4, #4]
-    ldr r5, [r4, #0x17c]
-    cmp r5, #0
-    bne.w grd_worker_run
-    movw r0, #0
-    movt r0, #1
-    movs r1, #0
-{call('r3', F_MALLOC)}    cmp r0, #0
-    beq.w grd_worker_done
-    mov r5, r0
-    movw r1, #0
-    movt r1, #1
-    movs r2, #0
-grd_worker_zero:
-    subs r1, #4
-    str r2, [r5, r1]
-    cmp r1, #0
-    bne.w grd_worker_zero
-    dmb sy
-    str r5, [r4, #0x17c]
-    dmb sy
-grd_worker_run:
-    add.w r0, r4, #0x1a0
-    mov r1, r5
-    bl c_grd_worker
-grd_worker_done:
-    pop.w {{r4, r5, pc}}
-grd_ensure_worker:
-    @ pix_ensure_worker shape renamed; client published only
-    @ after start, then signalled once.  Preserves r4.
-    push.w {{r5, r6, lr}}
-    ldr r0, [r4, #0x178]
-    cmp r0, #0
-    bne.w grd_wok_done
-    movs r0, #0x60
-    movs r1, #0
-{call('r3', F_MALLOC)}    cmp r0, #0
-    beq.w grd_wok_fail
-    mov r5, r0
-    movs r1, #0
-    movs r2, #0x60
-grd_wok_zero:
-    subs r2, #4
-    str r1, [r5, r2]
-    bne.w grd_wok_zero
-    add.w r0, r5, #0x40
-{mov32('r1', TASK_TEMPLATE)}    movs r2, #0x1c
-grd_wok_copy:
-    subs r2, #4
-    ldr r3, [r1, r2]
-    str r3, [r0, r2]
-    bne.w grd_wok_copy
-    movs r1, #0x1c
-{call('r3', DCACHE_CLEAN)}    movw r0, #0x365a
-    movt r0, #0x5247
-    str r0, [r5, #0x50]
-    movw r0, #0x4449
-    movt r0, #0x0000
-    str r0, [r5, #0x54]
-    movs r0, #0
-    str r0, [r5, #0x58]
-    movs r0, #-1
-    str r0, [r5, #0x5c]
-    movs r0, #1
-    str r0, [r5, #0x34]
-    add.w r0, r5, #0x20
-    add.w r1, r5, #0x50
-{call('r3', TASK_EVENT_CREATE)}    ldr r0, [r5, #0x20]
-    cmp r0, #0
-    ble.w grd_wok_regfail
-    adr.w r0, grd_worker_cb
-    adds r0, #1
-    str r0, [r5, #0x2c]
-    movs r0, #1
-    str r0, [r5, #0x30]
-    mov r0, r5
-{mov32('r1', TASK_ENTRY | 1)}    add.w r2, r5, #0x40
-{call('r3', TASK_CREATE)}    mov r6, r0
-    ldr r0, [r5]
-    cmp r0, #0
-    ble.w grd_wok_cleanup2
-    cmp r6, #0
-    bne.w grd_wok_cleanup1
-    mov r0, r5
-{call('r3', TASK_START)}    cmp r0, #0
-    bne.w grd_wok_cleanup1
-    dsb sy
-    movs r0, #2
-    str r0, [r5, #0x34]
-    dmb sy
-    str r5, [r4, #0x178]
-    dmb sy
-    mov r0, r5
-    movs r1, #1
-{call('r3', TASK_SIGNAL)}grd_wok_done:
-    pop.w {{r5, r6, pc}}
-grd_wok_cleanup1:
-    ldr r0, [r5]
-{call('r3', TASK_DELETE)}    cmp r0, #0
-    bne.w grd_wok_regfail
-    movs r0, #0
-    str r0, [r5]
-grd_wok_cleanup2:
-    ldr r0, [r5, #0x20]
-{call('r3', TASK_EVENT_DELETE)}    cmp r0, #0
-    bne.w grd_wok_regfail
-    movs r0, #0
-    str r0, [r5, #0x20]
-grd_wok_regfail:
-    movs r0, #3
-    str r0, [r5, #0x34]
-    dmb sy
-grd_wok_fail:
-    pop.w {{r5, r6, pc}}
-{stubs}grd_code_end:
+grd_xmp_handler:
+    movw r3, #0x{(stock_append | 1) & 0xFFFF:04x}
+    movt r3, #0x{(stock_append | 1) >> 16:04x}
+    b.w c_grd_xmp_fn
+{stub}grd_code_end:
     .hword 0xde00
     .balign 4
-grd_state_lit:
-    .word {MARKER}, state
 grd_blob_lit:
     .word {MARKER}, grd_blob
 grd_blob:
@@ -1468,7 +1182,7 @@ def pack_package(man, resident_id):
     def extra_relocs(tail):
         pos = [i for i in range(len(tail) - 3)
                if bytes(tail[i:i + 4]) == struct.pack("<I", MARKER)]
-        assert len(pos) == 2, pos   # state/blob literals
+        assert len(pos) == 1, pos   # blob literal
         return [i + 4 for i in pos]
 
     tail, relocs, init_off = build_tail(
