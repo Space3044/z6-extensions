@@ -6,7 +6,7 @@
 [`../loader/FIRMWARE.md`](../loader/FIRMWARE.md) 与
 [`../loader/AGENTS.md`](../loader/AGENTS.md)；固定编号与资源归属以
 [`../packages/REGISTRY.md`](../packages/REGISTRY.md) 为唯一登记处。
-本文只作索引，不复制契约。引用以文件与符号名为准，行号为当前批次（`release-f2108f45`）的大致位置，会随改动漂移。
+本文只作索引，不复制契约。引用以文件与符号名为准，行号为当前批次（`release-d5c35687`）的大致位置，会随改动漂移。
 
 ## 未提供全接口演示包的原因
 
@@ -43,8 +43,8 @@ DEMO 包只演示一行菜单与 HUD 横幅两个接口（横幅十档几何与
   幂等）；AF `af_ensure_worker`、REMOTE `rm_ensure_worker`
   形态相同，SOUND `snd_ensure_worker`（`Z6SNDLD`，v7：
   INIT 创建任务但不发送信号，定版 value 函数发送信号，创建失败同步回退）
-  形态亦相同，GRID `grd_ensure_worker`（`Z6GRID`，INIT 创建、
-  失败时裁切标记行再尝试，创建后只发送一次信号）亦相同，
+  形态亦相同，SOUND `iv_ensure_worker`（`Z6SNDIV`，INIT 创建，
+  创建后只发送一次信号）亦相同，
   固件侧原形是音频宿主 `au_ensure_consumer`。
 - 示例（唤醒）：音频 `au_signal_pending`／`au_consumer`
   （生产者置 pending 位加信号 `0x10170D38`，回调排空）；
@@ -57,11 +57,11 @@ DEMO 包只演示一行菜单与 HUD 横幅两个接口（横幅十档几何与
   `pix_delay` 与 `pix_wait_trigger`（任务里 100 ms 睡眠
   轮询、有界，并发布倒计时横幅），模拟按键
   `packages/common/key_sim.c.inc` 的 `KS_DELAY`（10 ms 一轮）；
-  常驻睡眠循环见 GRID `packages/grid/crop_core.c` 的
-  `grd_worker`（回调不返回，每轮读包状态，不活动时只睡眠）。
-- 注意事项：除 GRID 外，当前任务都是事件唤醒、执行完毕后返回，
-  任务内睡眠皆有界；回调不返回的常驻睡眠循环现行例为 GRID
-  裁切标记（`Z6GRID`）。新包采用这一组合时，仍须在真机核对
+  常驻睡眠循环见 SOUND `Z6SNDIV`（回调不返回，开关开 500 ms
+  只读原厂间隔状态、关 1 s 只读开关本身）。
+- 注意事项：除 SOUND 间隔任务外，当前任务都是事件唤醒、执行完毕后返回，
+  任务内睡眠皆有界；回调不返回的常驻睡眠循环现行例为 SOUND
+  `Z6SNDIV`。新包采用这一组合时，仍须在真机核对
   循环中关机／息屏／再开与开关关闭后的行为，已有先例不代替
   这一核对。栈与优先级在未解码的模板
   字段内，不应随意修改；忙等
@@ -189,7 +189,7 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
 
 借原厂网格绘制通道画自有辅助线与画幅框。入口
 `grid_set(cfg, table)`，清单键 `grid.grid_set`；固件只持有
-四个钩子与分发，处理逻辑全在包里——这是新宿主应优先照的
+五个钩子与分发，处理逻辑全在包里——这是新宿主应优先照的
 形状。
 
 - 示例：`packages/grid/grid_pkg.py` 的 `grd_boot`（建处理
@@ -197,12 +197,13 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
   `grd_frame_handler`、`grd_crop_handler`（裁切处理函数
   必须自己调用原厂显示程序，宿主不代调）。
 - 资源：单注册者一张表，后注册直接覆盖、无仲裁；现归 GRID。
-- 注意事项：宿主只画取景框线，不写照片；GRID 裁切标记在包内
-  自建任务中完成（`grd_ensure_worker` 与
-  `packages/grid/crop_core.c` 的 `grd_worker`：画幅与标记均开时，
-  拍摄后约 1.5 秒空闲才把裁切框原地同长写入 NEF 内嵌 XMP 的
-  Adobe `crs:` 字段，RAW 不动、不写日志；只 NEF、只卡槽 A，
-  JPEG 不标，勿与像素变化同时开，拍完等几秒再关机拔卡）。
+- 注意事项：表 +16 `xmp_fn(ctx, buf, meta_ctx)` 是生成时 XMP
+  接触点（GRID `grd_xmp_handler` 与 `packages/grid/crop_core.c`
+  的 `grd_xmp_fn`：原厂 `crd:` 结尾写完后调用，守卫齐全才经
+  原厂有界 append 追加 Adobe `crs:` 字段；无文件输入输出、
+  无任务、无日志，JPEG 不标）。处理函数在拍摄元数据链路上，
+  必须小而 fail-closed：判空、查 overflow/remaining、只调
+  原厂 append。`grid_set` INIT 可用，分发与 XMP 只认已发布块。
   `cfg` 只保存、不使用，实际状态保存在包内，只改 cfg 不会改变显示；
   表必须常驻包 RAM，宿主不校验函数指针；画幅与辅助线共用
   同一通道，画幅开时辅助线不显，同时显示与脱钩原厂开关
@@ -246,7 +247,7 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
   任务归宿主。新功能发声须与 SOUND 协调暂存归属。
 - 注意事项：触发与停止全异步，已排队不等于已发声；无延时、重试
   与预备；无静音与快门类型门控（设计决定），亦无设计上的开机
-  静音期——但 SOUND v7 在后台
+  静音期——但 SOUND 在后台
   解码暂存完成前按快门，该张无声（典型几十毫秒级、大文件几百毫秒级）；
   像素变化系列期间快门声受抑制；
   模拟器不建模音频。
@@ -337,7 +338,7 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
 参考 PIXEL、C 用法参考 AF；取景帧、肩屏、音频、慢门、
 网格、指示灯各只有一个实际消费者，输入两槽分别参考 JOY
 与 PIXEL，周期运行参考 PIXEL 的自建任务，常驻睡眠循环参考
-GRID 裁切标记。
+SOUND 间隔任务。
 动手前先查 REGISTRY：当前的硬约束是输入槽已满、
 子页组只剩 7、单占用者各一份，菜单还剩 1–2 行；原厂定时器表
 虽满，周期运行走任务路线，不必领槽。

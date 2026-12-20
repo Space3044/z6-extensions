@@ -30,7 +30,9 @@ and images stay out). The LsSec algorithm in
 time from a file the builder supplied, and docs state only filename,
 size and local placement — never how to obtain it. A real built
 package contains that material in plaintext-equivalent form: own
-band only, never distribute, commit or attach it anywhere, and
+band only: never commit it, publish it, or attach it in public
+channels (privately handing the builder their own package is
+ordinary handover, not distribution), and
 never print material bytes, the client value, serial numbers or
 coordinates in logs, reports or issues. `.gitignore` here encodes
 this; do not weaken it to add a file. The third-party original's

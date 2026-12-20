@@ -16,19 +16,19 @@ values, not permanent promises.
 - Target: Nikon Z6 firmware C 3.80 only. `EG_BASE 0x10020000`. All
   addresses hard-coded with original-byte assertions; a build against any
   other version fails by design.
-- Current batch `release-f2108f45`
-  (resident `0xdff4cec7`). Hooks/data are 53/28.
+- Current batch `release-d5c35687`
+  (resident `0xdab468f7`). Hooks/data are 54/28.
   Flash the current batch only. Current
   values (manifest authoritative):
   - `loader-eg.bin` sha256
-    `f732ce2af207b4b9fb302ff7e07aef9751c0fa4bb20361f8dffab154ec87f479`,
-    base resident `0x288a1f18`
+    `936f36e6712547262aa1b8fb09406f4264c003a3d95c6fa30f87b52578cd8b0f`,
+    base resident `0x39c3dcb7`
   - `EG162080.BIN` 34,815,510 B, sha256
-    `f2108f45dc0a115042ef3cef0976567adfa480ed8a83be6e0ba78886dd33631c`,
-    resident `0xdff4cec7`
+    `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`,
+    resident `0xdab468f7`
   - Font tail 1,312,668 B; Simplified Chinese 867 to 3900 glyphs
     (+3012 GB2312 level-1, +20 ASCII, +own Noto 阱 U+9631)
-  - `tests/run.sh` is the current suite (hook audit 53/28 + loader and
+  - `tests/run.sh` is the current suite (hook audit 54/28 + loader and
     host Unicorn tests, lamp and the 59-check boot-wait test
     included). AF/REMOTE come from `../packages/` or the current
     batch record; never use or re-stamp copies from other batch
@@ -53,9 +53,9 @@ values, not permanent promises.
   hooks, font, chip icon) + package format/packing tools
   (`meta_section`, sample `pack_patch`) + loader-only tests. Feature
   packages are **not** here; see [../packages/](../packages/).
-- Static diff vs stock: 25,766 differing bytes in the base EG
+- Static diff vs stock: 25,806 differing bytes in the base EG
   (manifest `diff_bytes_vs_stock`), enumerated by the hook audit
-  as 53 hook sites + 28 data differences + 7 caves. Zebra/focal
+  as 54 hook sites + 28 data differences + 7 caves. Zebra/focal
   are static, no switches, by design.
 - Some source docstrings cite `loader-research/*.md` reports that are
   not in this repository — provenance only, not paths that resolve.
@@ -148,7 +148,7 @@ Parameters and variants:
 | `src/sound_trig_host.py` | Audio trigger host: passive tap on the stock callback common to all three exposure routes. |
 | `src/slow_tier_host.py` | Firmware-side static data and hooks for the Slow host API; must stay static (boot-time descriptor cache). |
 | `src/slow_dial_host.py` | Slow host dial-side hooks: boundary clamp + multistep guard. |
-| `src/grid_host.py` | Grid host: firmware holds only 4 hooks + dispatch + `grid_set`; handler logic is supplied by the caller via a handler table. |
+| `src/grid_host.py` | Grid host: firmware holds only 5 hooks + dispatch + `grid_set`; handler logic is supplied by the caller via a handler table. |
 | `src/input_host.py` | Input host: report-publish arbitration (slot 0 = menu/playback remap, slot 1 = full-press eat), shutter/pair/event/capture four-layer full-press interception. The second handler argument is a report pointer or a small `src` integer (0/1/2/4 firmware; 3 is package-side), not uniformly NULL; the layer contracts are in its docstring -- do not simplify them away. |
 | `src/hud_host.py` | Shooting banner API (`hud_version()` 4; the manifest `hud.desc`/`contract` description still says v2 and omits the font-size bits -- the code and this file are authoritative) + EVF/HDMI display modes + per-commit re-assert (F cave 2264 B, manifest `hud.bytes`, + E fragment 1323 B + D 334 B): packages only publish, firmware measures width, stock commit path renders. |
 | `src/lv_host.py` | Live-view grey-frame host (G cave, 1980 B): acquire swaps the seven recognition RAM associate slots, hook validates + copies (step/divider) into two package buffers, release restores stock. No static hook, no timer. |
@@ -169,7 +169,7 @@ Parameters and variants:
 | `third_party/LICENSE-wl-z30-MIT.txt` / `OFL-Noto-CJK.txt` | Licence texts. Attribution is mandatory; see Prohibitions. |
 | `assets/chip-alpha-M32-box-64x52.png` / `chip-M32-box-64x52.svg` | Chip-icon alpha PNG (build-required) and its SVG source. No icon generator is included. |
 | `tests/run.sh` | Packs the sample fixtures, then runs the audit and the ten tests below. |
-| `tests/audit_hooks.py` | Hook/data diff audit: 53 hook sites + 28 data differences vs stock. |
+| `tests/audit_hooks.py` | Hook/data diff audit: 54 hook sites + 28 data differences vs stock. |
 | `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lv_unicorn.py` (lv host: acquire/slot validation, step/divider copy, double buffer, generation, release; 67 checks) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks). |
 | `requirements.txt` | keystone-engine 0.9.2, capstone 5.0.9, unicorn 2.1.4 (tests only). |
 
@@ -187,11 +187,11 @@ by `build_release.py`):
   first. Not a feature package for installation on a card.
 - `tests/audit_hooks.py`: no arguments; needs `$Z6_STOCK_EG` and a
   build dir with `loader-eg.bin` + manifest. Audits the **base** EG:
-  53 hook sites + 28 data diffs + 7 caves (as declared in
+  54 hook sites + 28 data diffs + 7 caves (as declared in
   `SITES`/`DATA_RANGES`/`CAVES`), whole-instruction coverage,
   re-entry targets, input/shutter literals, three retired diag hooks
   back to stock; nonzero exit on any mismatch. The font tail's two
-  font-table pointers (`0x103FCA94/98`) are outside 53/28 because
+  font-table pointers (`0x103FCA94/98`) are outside 54/28 because
   the base EG has no tail. A data-diff identity mismatch means an
   undeclared change — investigate it before registering anything.
 - `tools/build_noto_glyphs.py`: `--z30-firmware` and `--noto`
@@ -291,10 +291,11 @@ segment only after its main row registered -- SLOW (slow switch), SOUND
 input registration all call hosts there. Preconditions differ per host
 and must be copied with the example: slow/audio/lamp (and top-LCD) block
 derivation accepts the pre-finalize pointer (+0x24 fallback), the input
-table is shadow RAM and needs no menu block, while grid/HUD/lv go through
-menu `get_state`, which accepts only the published (post-finalize) block
--- so GRID's enable-segment call can return 3 and later menu changes or
-previews re-run `grid_set`, HUD is used after finalize, lv is acquired
+table is shadow RAM and needs no menu block, `grid_set` resolves the
+block through toplcd `tl_block` (published preferred, pre-finalize
+fallback) so INIT registration works, while grid dispatch/XMP wrap,
+HUD and lv go through menu `get_state`, which accepts only the
+published (post-finalize) block -- HUD is used after finalize, lv is acquired
 lazily and never in INIT, and SLOW's top-LCD exposure callback registers
 lazily from menu callbacks. Do not generalise one host's timing to the
 others, and do not ignore enable-segment return codes.
@@ -325,7 +326,7 @@ per_screen capping in the three n|n<<16 sub meta writes. The choice
 5-row window is a separate synth array. Group numbers are a static project-wide allocation
 with no runtime arbitration and no META resource kind: two packages
 on one group merge into one subpage under the shared 8-row cap, so a
-new package takes a group no existing package uses (current allocation: 0 SOUND, 1 GRID frame+guides+crop mark six rows, 2 SLOW long exposure, 3 PIXEL, 4 AF parent, 5/6 AF nested; **only 7 is free** -- see ../packages/REGISTRY.md). Main-menu rows are not the binding constraint: cap 10, the eight feature packages (PIXEL, AF, REMOTE, SLOW, GRID, SOUND, JOY, LAMP) take 8 rows on one screen, DEMO makes 9, and a probe package also fits; input slots 2/2, only submenu group 7, and the single-owner resources are the binding limits (no timer, input-slot or group expansion is implemented); the stock timer table is also 9/9, but periodic work does not need a slot -- a package builds its own task and paces it with the stock task delay (see FIRMWARE.md resource ledger; the current always-on sleep-loop example is GRID's crop-mark task `Z6GRID`, and a new loop still checks shutdown/standby and switch-off behaviour on camera).
+new package takes a group no existing package uses (current allocation: 0 SOUND, 1 GRID frame+guides+crop mark six rows, 2 SLOW long exposure, 3 PIXEL, 4 AF parent, 5/6 AF nested; **only 7 is free** -- see ../packages/REGISTRY.md). Main-menu rows are not the binding constraint: cap 10, the eight feature packages (PIXEL, AF, REMOTE, SLOW, GRID, SOUND, JOY, LAMP) take 8 rows on one screen, DEMO makes 9, and a probe package also fits; input slots 2/2, only submenu group 7, and the single-owner resources are the binding limits (no timer, input-slot or group expansion is implemented); the stock timer table is also 9/9, but periodic work does not need a slot -- a package builds its own task and paces it with the stock task delay (see FIRMWARE.md resource ledger; the current always-on sleep-loop example is SOUND's interval task `Z6SNDIV`, and a new loop still checks shutdown/standby and switch-off behaviour on camera).
 An entry row's `action_fn` is not called; sub rows toggle in place
 (`action_fn`, then the host rewrites slots and rebinds the row, so
 `value_fn` ASCII such as ON/OFF shows in the row's value column and
@@ -385,17 +386,21 @@ lazily initialise host data; OFF may be delayed); `get_enabled()`;
 `grid_set 0x1002FFE4`: `grid_set(cfg, table)` returns 0/3. cfg bit0
 frame, bits1-2 ratio, bit3 mask outside frame (the source's
 `crop_on`, not the NEF crop mark), bit4 guides, bits5-6 line type. Table
-{frame_fn, crop_fn, ctx, suppress_fn}. No registration = stock path.
+{frame_fn, crop_fn, ctx, suppress_fn, xmp_fn}. No registration = stock path.
 **cfg is stored and never read**: dispatch consults only the handler
 table; the display truth is the caller's package state, read by the
 handlers via ctx. Changing cfg alone, or re-calling `grid_set` with a
 new cfg and the same table, changes nothing on screen; the cfg bits are
 the caller's own packing convention, not an executed host contract.
 Single registrant, a later registration overwrites the table pointer
-with no arbitration. `get_state` here is published-block-only (see the
-INIT note above). The host only draws live-view frame lines; GRID's
-NEF crop mark runs in the package's own task and does not go through
-`grid_set`.
+with no arbitration. `grid_set` uses toplcd `tl_block` (INIT-usable);
+dispatch and the XMP wrap use published-only `get_state`. The fifth
+hook is the stock crd writer's closing append (`0x10194902` ->
+36 B B-cave wrap `0x10D323C8`): stock append unchanged first, then
+optional `xmp_fn(ctx, buf, meta_ctx)` (buf {cursor, remaining,
+overflow}); all mark logic and guards live in GRID, fail-closed.
+The hook bytes are in the resident CRC (build_loader + build_release
+RESIDENT_PARTS, same order).
 
 ### Input
 
@@ -576,7 +581,7 @@ inference.
 - Free space in the current batch (measured by placement
   intervals; counting
   strings, the resident word and runtime-written alias windows as used):
-  A 126 B, B 274 B, C 122 B, D 112 B, E 19 B, F 34 B, G 134 B -- 821 B
+  A 126 B, B 238 B, C 122 B, D 112 B, E 19 B, F 34 B, G 134 B -- 785 B
   total, all fragments, largest contiguous 120 B in G (about 116 B after
   the trailing zero word). No large retired-diagnostic reserve remains.
   One unused same-kind language-padding gap exists at
@@ -621,7 +626,9 @@ inference.
   with extra care.
 - Top-LCD digit 10, or 11 anywhere but the rightmost position, crashes
   the companion MCU; the host's whole-group rejection must stay.
-- Output EG is modified stock firmware and must not be redistributed.
+- Output EG is modified stock firmware and is not redistributed
+  through public channels; privately handing the maintainer their
+  own build is ordinary handover, not distribution.
 
 ## Prohibitions
 

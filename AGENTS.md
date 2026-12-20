@@ -2,10 +2,10 @@
 
 Custom loader + host APIs + independent card feature packages for the
 Nikon Z6, firmware **C 3.80 only**. Current batch
-`release-f2108f45` (resident `0xdff4cec7`, 2026-12-19;
+`release-d5c35687` (resident `0xdab468f7`, 2026-12-20;
 `EG162080.BIN` 34,815,510 bytes, SHA-256
-`f2108f45dc0a115042ef3cef0976567adfa480ed8a83be6e0ba78886dd33631c`).
-Hook audit: 53 hooks + 28 data differences. Boot wait: no initial delay,
+`d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`).
+Hook audit: 54 hooks + 28 data differences. Boot wait: no initial delay,
 poll every 100 ms for 131 polls (nominal 0..13.0 s from the loader
 callback); the first 50 polls require both the GUI gate (stock GUI
 page-stack word `[0xC181F930]` nonzero, i.e. GUI init finishing)
@@ -29,7 +29,7 @@ rescue package and none may be presented as a safety net.
 | Path | What | Read first |
 | --- | --- | --- |
 | `loader/` | Firmware side: loader, all host APIs, static changes, package format, font tail, hook audit | `loader/AGENTS.md`, `loader/FIRMWARE.md` (every static change/API, resource ledger, new-package entry) |
-| `packages/` | Nine packages: SLOW v8, SOUND v7, GRID v4, JOY v3, PIXEL v52, AF v16, REMOTE v11, LAMP v1, DEMO v4; shared build machinery, tests | `packages/AGENTS.md`, `packages/REGISTRY.md` (sole fixed-number ledger), `packages/README.md` (per-package use and limits) |
+| `packages/` | Nine packages: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v54, AF v16, REMOTE v11, LAMP v1, DEMO v4; shared build machinery, tests | `packages/AGENTS.md`, `packages/REGISTRY.md` (sole fixed-number ledger), `packages/README.md` (per-package use and limits) |
 | `clients/` | REMOTE Bluetooth clients: `band/` Z6CAM v6 for the Xiaomi Band 8 Pro (m67, firmware v1.6.113 only; shutter, background location, time with time zone; standalone + merged watchfaces, explicit-tap load only) and `pc/` Windows PC client + fake camera sharing one protocol implementation. Authentication material and all other local inputs stay out | `clients/AGENTS.md`, then the directory's own |
 | `tools/host-builder/` | Direct-use entry: verifies user stock files by size and SHA-256, builds `EG162080.BIN`, and by default writes it only if it matches the pinned batch byte-for-byte (`--allow-unpinned`/`--no-font` are the development/bring-up exceptions) | its `AGENTS.md` (BATCH pin rules) |
 | `tools/pixel-merge-pc/` | PC pixel-shift merger (4/8/16/32; 8 is half measured, half interpolated) | `tools/AGENTS.md` |
@@ -47,9 +47,17 @@ container the user has already decrypted, hash-pinned), client
 authentication material or local device values, stock Xiaomi
 watchface/font/firmware, the third-party band original, fonts, any
 client build product, shutter audio, probes, card logs/photos.
-No release ZIP exists yet and modified-firmware distribution is
-undecided — the current path is user-supplied stock firmware plus
-local generation; never claim a download exists.
+Releases are published manually by the maintainer at
+https://z6.onfoyo.de5.net/ — one host firmware plus one feature-pack
+ZIP per batch; flash only the current batch.
+
+Scope of these rules: "not in this repository" and "never commit"
+govern what enters this public repository. They do not govern the
+maintainer's own local tree or local builds, and privately handing
+the maintainer an artifact built on their own machine from their
+own materials is ordinary handover, not distribution. Whether any
+build is published publicly remains the maintainer's decision at
+the time.
 
 The three JSONs in `loader/third_party/` **do** ship: the WL-Z30
 Noto Sans CJK outline table (OFL 1.1, not Nikon glyphs; 3064 records,
@@ -83,7 +91,7 @@ default `loader/build` above, or give an absolute path.
 Direct use, from the repository root:
 `python3 tools/host-builder/build_host.py --help`.
 A clean rebuild must match
-`releases/release-f2108f45/SHA256SUMS` except the
+`releases/release-d5c35687/SHA256SUMS` except the
 `loader-manifest.json` line (it embeds the local build path and
 cannot reproduce across machines) and the batch `README.md` line
 (a record file, not a build product); GRID/PIXEL/AF/REMOTE byte-identity
@@ -114,7 +122,7 @@ never absorbed by editing checksums. Build outputs go to ignored
   intermediate update not merged into its batch, if any, is named
   by date and purpose, stating its firmware batch and resident.
   See `releases/README.md`.
-- **Hooks are registered.** Base EG vs stock is exactly 53 hook sites +
+- **Hooks are registered.** Base EG vs stock is exactly 54 hook sites +
   28 data differences + 7 caves; the release build additionally
   redirects the two font-table literals (`0x103FCA94/98`) to the
   font tail, outside that base-EG audit
@@ -137,16 +145,16 @@ never absorbed by editing checksums. Build outputs go to ignored
   with the stock task delay (package-only, no reflash; creation shape
   `pix_ensure_worker` and kin, contract and caveats in
   `loader/FIRMWARE.md` resource ledger), or joins an existing chain.
-  The current always-on sleep-loop example is GRID v4's NEF crop
-  mark (own task `Z6GRID`, signalled once, the callback never
-  returns and polls package state between sleeps; the other
-  shipped tasks are event-woken and return, with bounded in-task
-  sleep polling). A new sleep loop still verifies
+  The current always-on sleep-loop example is SOUND v9's
+  interval task `Z6SNDIV` (signalled once, the callback never
+  returns and polls state between sleeps; the other shipped
+  tasks are event-woken and return, with bounded in-task sleep
+  polling). A new sleep loop still verifies
   shutdown/standby and switch-off behaviour on camera before it
   ships -- an existing example does not carry that check over. Input
   slots, the last submenu group (7), and single-owner resources stay
   hard limits. Cave space is likewise essentially allocated: the
-  seven caves hold 821 fragmented bytes in total, largest
+  seven caves hold 785 fragmented bytes in total, largest
   contiguous block 120, so new firmware-side work fits only
   hundred-byte trampolines and contact points, with logic in a
   package; the one unenabled 2,298-byte zero gap has pointers into
@@ -182,7 +190,9 @@ never absorbed by editing checksums. Build outputs go to ignored
   never enter this repository — docs state filename, size and
   local placement only, never how to obtain material. A real
   built band package contains the builder's material in
-  plaintext-equivalent form and is never distributed.
+  plaintext-equivalent form and is never published through
+  public channels; private handover to the builder is not
+  distribution.
 - **Never commit:** firmware or EG or decrypted containers (stock or
   modified, including `EG162080.BIN`), `*.PATCH` and other build
   binaries, `loader-manifest.json`, keys, recovered tables, credentials,

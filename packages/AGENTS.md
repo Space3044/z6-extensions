@@ -15,10 +15,10 @@ beyond what package work needs.
   code (file service, BodyVR, etc.) are hard-coded C 3.80 values with their
   contracts in comments; host addresses come from `loader-manifest.json` at
   build time.
-- Current batch `release-f2108f45` (resident
-  `0xdff4cec7`; EG 34,815,510 B, SHA-256
-  `f2108f45dc0a115042ef3cef0976567adfa480ed8a83be6e0ba78886dd33631c`).
-  Versions: SLOW v8, SOUND v7, GRID v4, JOY v3, PIXEL v52, AF v16,
+- Current batch `release-d5c35687` (resident
+  `0xdab468f7`; EG 34,815,510 B, SHA-256
+  `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`).
+  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v54, AF v16,
   REMOTE v11, LAMP v1, DEMO v4 (REMOTE v10 is superseded; do not
   use it). `S=01` in `WL.LOG` means only that a package loaded;
   never tick a function off from the load result alone. Boot wait:
@@ -31,19 +31,19 @@ beyond what package work needs.
   batches or stale AF/REMOTE copies; `release-545b3044` in
   particular has a known extended-exposure freeze and must not
   be flashed. Batch SHA256SUMS in
-  `../releases/release-f2108f45/`:
+  `../releases/release-d5c35687/`:
 
   | Package | Bytes | SHA-256 |
   | --- | ---: | --- |
-  | `SLOW.PATCH` | 2932 | `2a47400348c4859167cdbaa58cde50be77d2894916ecb3ab90735dc470920760` |
-  | `SOUND.PATCH` | 6084 | `2a9ac7d3efbf1aa426586b71b86c0efa45caf305bdfd37d735810d30ea35a6fd` |
-  | `GRID.PATCH` | 10696 | `8bec504fd38940cc16b75ffce83b305f6bfbd80702495aada321ba4508317a0b` |
-  | `JOY.PATCH` | 1356 | `d42d24b864a7c05b024142cdd24ebcba8c6d231bd6534e6c435e5b0058c93fdd` |
-  | `PIXEL.PATCH` | 70444 | `c6c9922c16d6e229c240b3d60c2d0110ed8816edf5683d56ca0e56ccf3935e9b` |
-  | `AF.PATCH` | 32108 | `a93543b0b8d958c00b2056502222502c4cf7565c326508f3b2f8f8ecda222787` |
-  | `REMOTE.PATCH` | 6608 | `a6538ba3883cc2bb4a77989e276d0884dddfbbce6dbeb56d3b273ad7b4e666dc` |
-  | `LAMP.PATCH` | 1216 | `83b5206fece4f7d0bdaa7e4077c3eb813c0dc1d60c43351130a2a4184c2bfe19` |
-  | `DEMO.PATCH` | 1744 | `06b5d5fb84458ca8ae3038bb015f236c5c85288f20ded38f1fb168ce3804f570` |
+  | `SLOW.PATCH` | 2932 | `de83ee69d90ea8e4172f8c9cc68e968d63b4f1b31d0bf4cf9a417307bf860cbc` |
+  | `SOUND.PATCH` | 6792 | `e1795ea42c928bd72a795eda25a2ed802bb46349926f1c438e94a4904e860200` |
+  | `GRID.PATCH` | 6892 | `bce4d5636183a96e699b4128bb089fb24eac5b485b7a09070b1c4ab040ac2a57` |
+  | `JOY.PATCH` | 1356 | `216caa7da05ef75296b47562df1946e8facb3a866c668e440bdfd68c06d66414` |
+  | `PIXEL.PATCH` | 70840 | `d8b7d16197ddd898a6eb7e53a60405bd0f5c25a650b630adae126e47d550371f` |
+  | `AF.PATCH` | 32108 | `1d7889e6d6ffc0c44bd6e7391dded74d53c2e899439c77b3f2f63aa8daf3b80a` |
+  | `REMOTE.PATCH` | 6608 | `8ccacd4b58c9e2bd3a2521a72c42e181054885f57739f037ace79efeb9e8768c` |
+  | `LAMP.PATCH` | 1216 | `e65ec7fda17e1b89938b4f8cf43a93881f1019c8b1504686c5f2905e0ea2c92d` |
+  | `DEMO.PATCH` | 1744 | `a4815b00e839646ea01b52c1dbe9c717d9686d9501b241ed4320ca5e2126c89e` |
 
 - **Compiler sensitivity:** GRID/PIXEL/AF/REMOTE carry compiled C
   blobs; byte-identity of all four was verified
@@ -114,8 +114,8 @@ Parameters (as defined in `common/cli.py`; the nine
   2. `--release-manifest` if given, else `release-manifest.json` **next to
      the loader manifest** — the normal release case, because the font tail
      changes the resident and the loader manifest holds only the base
-     resident (`0x288a1f18` for batch `release-f2108f45`), not the release one
-     (`0xdff4cec7`);
+     resident (`0x39c3dcb7` for batch `release-d5c35687`), not the release one
+     (`0xdab468f7`);
   3. the loader manifest's base `resident_id` (test copies against a bare
      `loader-eg.bin`).
   The build prints the manifest path and `resident 0x... (from <source>)`;
@@ -147,14 +147,14 @@ size, tail size, and SHA-256.
 | `common/key_sim.c.inc` | Shared simulated-key layer (AF auto capture + REMOTE, compiled into each): half/full-press edge injection into the stock switch edge handler, ownership/release discipline, physical-key takeover, bounded waits. |
 | `requirements.txt` | `-r ../loader/requirements.txt`; comments record the clang/ld.lld/nm/cc and numpy/scipy externals. |
 | `slow/slow_pkg.py` (707 lines) / `slow/build.py` | SLOW v8: merged 长曝光 page (group 2), two switches + top-LCD countdown + `SLOW.CFG`. Tier tables are static firmware, not here. |
-| `sound/sound_pkg.py` (1737 lines) / `sound/build.py` | SOUND v7: WAV probing, background decode task `Z6SNDLD`, in-camera decode/resample, choice pages, `SOUND.CFG`. No embedded audio. |
+| `sound/sound_pkg.py` (2077 lines) / `sound/build.py` | SOUND v9: WAV probing, background decode task `Z6SNDLD`, in-camera decode/resample, choice pages, `SOUND.CFG`, interval-timer mute task `Z6SNDIV` (500 ms on / 1 s off, read-only stock state, no card file). No embedded audio. |
 | `sound/ATTRIBUTION.md` | Four development recordings: sources, authors, licences (slot 3 CC BY-NC 4.0). |
 | `sound/make_shutter_wavs.py` | Optional: rebuild the four card WAVs from user-supplied original downloads (numpy + scipy). |
-| `grid/grid_pkg.py` (1477 lines) / `grid/build.py` | GRID v4: merged 画幅与辅助线 page (group 1, six rows), all guide/frame/mask handler logic registered via the firmware grid host, crop-mark menu row + `Z6GRID` worker creation, C blob build; `GRID.CFG`. Needs clang + ld.lld + nm. |
-| `grid/crop_core.c` (508 lines) / `grid/crop_core.h` (139 lines) | Freestanding C crop-mark core: post-capture slot-A DCIM scan/diff, in-place Adobe `crs:` crop in each new NEF's embedded XMP (same size, RAW untouched), no card log. Shared by camera blob and host test. |
+| `grid/grid_pkg.py` (1191 lines) / `grid/build.py` | GRID v5: merged 画幅与辅助线 page (group 1, six rows), all guide/frame/mask handler logic registered via the firmware grid host, crop-mark menu row + generation-time XMP handler wrapper, C blob build; `GRID.CFG`. Needs clang + ld.lld + nm. |
+| `grid/crop_core.c` (155 lines) / `grid/crop_core.h` (91 lines) | Freestanding C crop-mark core: generation-time guards + 372-byte Adobe `crs:` crop through the stock bounded append, coordinates from the capture record's CropArea rectangle; no file I/O, no task, no card log. Shared by camera blob and host test. |
 | `joy/joy_pkg.py` (293 lines) / `joy/build.py` | JOY v3: input slot 0 remap (menu/playback only); `JOY.CFG`. |
-| `pixel/pixel_pkg.py` (7348 lines) / `pixel/build.py` | PIXEL v52: menu + calibration submenu, arming and full-press interception (input slot 1), series state machine, settings snapshot/restore, HUD banners, calibration and marking orchestration, `PIXEL.CFG` / `PIXELCAL.DAT`. |
-| `pixel/cal_core.c` (1969 lines) / `pixel/cal_core.h` (201 lines) | Freestanding C core, fixed-point, no floating point: in-camera NEF green-subgrid registration + MakerNote marking. Shared by camera blob and host test. |
+| `pixel/pixel_pkg.py` (7559 lines) / `pixel/build.py` | PIXEL v54: menu + calibration submenu, arming and full-press interception (input slot 1), series state machine, settings snapshot/restore, HUD banners, calibration and marking orchestration, `PIXEL.CFG` / `PIXELCAL.DAT`. |
+| `pixel/cal_core.c` (2010 lines) / `pixel/cal_core.h` (211 lines) | Freestanding C core, fixed-point, no floating point: in-camera NEF green-subgrid registration + MakerNote marking. Shared by camera blob and host test. |
 | `pixel/cal_blob_build.py` | Build-time clang + ld.lld compile to a position-independent Thumb blob embedded in the TAIL; source-hash cache in the system temp dir; no prebuilt blob/hex in the repo. |
 | `af/af_pkg.py` (1294 lines) / `af/build.py` | AF v16 glue: group 4 parent + group 5/6 nested subpages, nine choice lists, `AF.CFG`, timer chain 0x1E + worker, C blob build (lv host addresses injected from the manifest). |
 | `af/af_features.c` / `af/af_features.h` | AF C scheduler (tick/worker split, HUD arbitration) and interface/state layout. |
@@ -164,9 +164,9 @@ size, tail size, and SHA-256.
 | `remote/remote_features.c` | REMOTE C core: stock-state-machine wireless bring-up, daily advertising, wake restore/bounded recovery, shot queue + simulated keys. |
 | `lamp/lamp_pkg.py` / `lamp/build.py` | LAMP v1: access-lamp switch, `LAMP.CFG`, firmware `lamp_set`; no timer/group/input slot. |
 | `demo/demo_pkg.py` (178 lines) / `demo/build.py` | DEMO v4: developer template + HUD demo (`hud_version()` is now 4); the tier table is the package-side sample code. |
-| `tests/run.sh` | Builds test copies of all nine at the loader build's **base** resident plus badcrc fixtures, then runs ten Unicorn tests + six C host tests. PIXEL Unicorn dominates. |
+| `tests/run.sh` | Builds test copies of all nine at the loader build's **base** resident plus badcrc fixtures, then runs twelve Unicorn tests + six C host tests. PIXEL Unicorn dominates. |
 | `tests/test_paths.py` | Shared test-path helper (not a test, not run by `run.sh`): `$Z6_BUILD_DIR`, `$Z6_PACKAGE_TEST_DIR`, `$Z6_STOCK_EG`. |
-| `tests/test_grid_unicorn.py` / `test_sound_unicorn.py` (1550 checks at v7) / `test_toplcd_unicorn.py` (998 checks) | Per-package Unicorn tests. |
+| `tests/test_grid_unicorn.py` / `test_grid_xmp_unicorn.py` (real stock crd writer + append: stock byte-identical refusals, stock+372B crs, rectangles x ratios, INIT registration) / `test_sound_unicorn.py` (1551 checks at v9) / `test_sound_interval_unicorn.py` (88 checks: interval normalisation, mute/restore, claim rules, 500 ms/1 s cadence, no card file) / `test_toplcd_unicorn.py` (998 checks) | Per-package Unicorn tests. |
 | `tests/test_multi_unicorn.py` | Whole-round load/menu/JOY/PIXEL full-press interception/HUD dispatch/bad-package rejection. |
 | `tests/test_hud_v2_unicorn.py` | DEMO + HUD geometry; depends on `test_multi_unicorn.py`'s harness. |
 | `tests/test_pixel_unicorn.py` | Builds PIXEL directly from source, then tests series/calibration/marking paths. |
@@ -175,7 +175,7 @@ size, tail size, and SHA-256.
 | `tests/test_remote_unicorn.py` | REMOTE scenarios (47 sims at v11): code frames, bring-up, daily switch, wake restore, queue/fixed hold, no-log/CFG-only IO, old log untouched, lost-signal persistent wake. |
 | `tests/test_af_host.c` / `test_auto_host.c` / `test_motion_host.c` / `test_fake_lv.h` / `test_key_sim_host.c` | C host tests: AF arbitration, trap/auto semantics, motion difference (synthetic; optional grey-frame directory argument), fake lv host, shared key simulation. |
 | `tests/test_cal_host.c` | Calibration C core host test on synthetic NEFs (`cc -Wall -O1 -I../pixel ... cal_core.c -lm`). |
-| `tests/test_grid_crop_host.c` | Crop-mark C core host test: coordinates, XMP text, in-place patch refusals (padding/already marked), record diff, worker semantics, no card log; synthetic NEF same size, bytes outside XMP unchanged. |
+| `tests/test_grid_crop_host.c` | Crop-mark C core host test: coordinates, 372-byte XMP text, every fail-closed guard, format-call emit byte-identical to the text reference. |
 | `tests/z6_nef_fixture.py` | Actual Z6 NEF layout fixture, built from a recorded NEF layout; sentinel pattern, not a real photo. |
 | `tests/retired_menu_fixture.py` | Retired MENU/merged-package builder, test fixture only (see Tests). |
 
@@ -238,7 +238,7 @@ next shot.
   builds the 122-entry table. Countdown OFF does not affect extended
   exposure. Absent = stock.
 
-### SOUND v7
+### SOUND v9
 
 - Main row 快门声 / Shutter sound (400), sub-page: Enable (100), Sound
   selection (200), Volume (300; 50/75/100/150/200%, default 100%; 150/200%
@@ -261,7 +261,7 @@ next shot.
   during own playback (~0.4 s typical); while a stock beep plays, previews
   yield and exposure sounds are held until the stock state event. There is
   no designed boot-silence period — do not reintroduce one.
-  **v7 start-up window, a separate fact:** INIT only probes slots, reads config and (sound
+  **Start-up window, a separate fact:** INIT only probes slots, reads config and (sound
   enabled) creates the event-woken `Z6SNDLD` task unsignalled; the
   first finalize `value_fn` signals it and decode runs in the
   background under one lock (later menu loads synchronous, same
@@ -273,11 +273,25 @@ next shot.
   start sound actually played (a start sound held until the end event plays
   once, not twice). Bursts: new request truncates and replays, requests
   coalesce, no queue.
+- Interval timer: `Z6SNDIV`, created at INIT on or off and
+  signalled once from the first finalize `value_fn`, sleep-polls
+  the one stock interval struct `0xC2376340` read-only every
+  500 ms while the package switch is on (stock getter
+  normalisation: 1/2 running, 3 paused only with a zero first
+  word, values above 3 never mute) and clears the sound host's
+  enabled bit for a running or paused series, restoring only its
+  own claim, only with the switch still on and a sound still
+  loaded.  Switch off: nothing but the switch is read, once a
+  second, and any claim is voided, never restored.  A mute that
+  was already there (PIXEL) is not claimed; one that lifts
+  mid-series is re-cleared on the next poll.  A sound already
+  playing is not cut; a shot within one poll of the state
+  changing can still sound.  No card file, no timer slot.
 - `Z6\SOUND.CFG`; missing/bad = **OFF**, volume 100%. byte4 = selection
   (0 = OFF), byte5 packs volume + selected slot, so OFF across a restart
   still remembers the slot; legacy config readable. Absent = stock audio.
 
-### GRID v4
+### GRID v5
 
 - One main row 画幅与辅助线 / Aspect ratio and grid (390), group 1
   subpage, six rows: 画幅, 比例, 框外遮挡 / Mask outside frame,
@@ -295,37 +309,43 @@ next shot.
   implemented. Custom lines ride the stock channel and
   may not show while the stock framing grid is off (no forced enable).
 - Crop mark (default **ON**, `GRID.CFG` byte 9; an old `GRID.CFG`
-  gains it ON automatically, switching it off persists): with the
-  frame on and NEF being shot, after ~1.5 s of post-capture idle the
-  `Z6GRID` worker (always-on sleep loop, 50 ms active / 500 ms
-  inactive; no timer slot) writes the selected ratio's inscribed
-  centred crop into each new NEF's embedded XMP as Adobe `crs:`
-  fields, in place — file size unchanged, RAW untouched. Lightroom /
-  Camera Raw then show the ratio on import and the crop tool can
-  restore the full frame; software that ignores `crs:` shows the
-  full frame. NEF only, JPEGs untouched; slot-A DCIM only.
-  Coordinates are sensor-orientation (portrait needs no special
-  case), normalised to the file's own MakerNote CropArea, so DX and
-  1:1 image areas apply automatically. **No card log:** `GRID.LOG`
-  is never created or written and an old one on the card is left
-  alone; apart from `GRID.CFG` the only files opened are the NEFs
-  being marked.
-- Crop-mark limits (state them in user-facing text): wait a few
-  seconds after shooting before powering off or removing the card;
-  do not run the frame mark together with pixel shift (both rewrite
-  NEFs after capture); marking follows switch intent, not whether
-  the frame was actually drawn; a very short capture may be missed
-  and its NEF is then marked after the next capture at that time's
-  ratio; the ratio is snapshotted at capture start, and two groups
-  less than 1.5 s apart take the first group's ratio; insufficient
-  XMP padding or an unexpected parse = no write; an existing
-  `crs:HasCrop` is never rewritten; scan scope is a newest-128-record
-  window over at most the 12 largest DCIM subdirectories, and a same-name
-  same-size file deleted and reshot may be taken for the old file.
+  gains it ON automatically, switching it off persists):
+  generation-time.  The firmware wrap on the stock crd writer's
+  closing append calls table +16 `xmp_fn(ctx, buf, meta_ctx)`
+  after the stock closing tag; with frame and mark on the C core
+  appends the 372-byte Adobe `crs:` crop through the stock
+  bounded append (`%u.%06u` per coordinate, no package/stack
+  text buffer).  Coordinates are dynamic from this photo's
+  capture-record CropArea rectangle (`[meta_ctx+0xe8]` =
+  record+0x1028, u16 {l,t,r,b} at record+0x182), never a setting
+  or plane table, so FX/DX/1:1/16:9, Auto DX and queued frames
+  use the actual plane; sensor orientation, portrait included.
+  Lightroom / Camera Raw show the ratio on import and the crop
+  tool restores the full frame.  NEF only (the crd buffer only
+  reaches the NEF XMP), JPEGs unmarked.  No task, polling, DCIM
+  scan, file rewrite or card log; `GRID.CFG` is the only file
+  opened, an old `GRID.LOG` is left alone.  `grid_set` is
+  INIT-usable (toplcd `tl_block`), so a persisted frame is
+  registered before the first shot; dispatch/XMP stay
+  published-only.
+- Crop-mark limits (state them in user-facing text): every guard
+  is fail-closed (frame/mark on, ratio in range, overflow==0,
+  remaining>373, pointer cross-checks 0x30/0xCB0, sane
+  rectangle) -- refusal means the stock text byte for byte,
+  never a discarded crd section; switches and ratio are read
+  when each photo's metadata is generated, so a ratio changed
+  while frames are queued applies to later-generated frames;
+  bursts and immediate power-off/card removal keep the mark;
+  together with pixel shift each series frame also carries the
+  crop mark (the PC merger reads RAW samples); the downstream
+  packet insertion is unbounded stock code, so an extreme
+  IPTC/copyright packet is a real-camera test item, as are
+  in-camera rating/NEF processing of a marked file (a stock crd
+  locator expects crd adjacent to `</rdf:RDF>`).
 - `Z6\GRID.CFG` (12 B, magic `Z6GR`, byte 9 crop mark). Default
   frame and guides **OFF**, crop mark **ON**, ratio preselected
   21:9, pattern 3x3. Frame and guides off or absent = stock path,
-  fail-closed; frame off or mark off = no NEF is touched.
+  fail-closed; frame off or mark off = stock text.
 
 ### JOY v3
 
@@ -338,7 +358,7 @@ next shot.
 - `Z6\JOY.CFG` (8 B, magic `Z6JY`); missing/corrupt = **ON**. OFF or failed
   slot registration = report passed through byte-identical. Absent = stock.
 
-### PIXEL v52
+### PIXEL v54
 
 - 像素变化拍摄 / Pixel shift shooting (150), sub-page: Enable (100),
   像素拍摄张数 / Number of shots (200; 4/8/16/32, default 4),
@@ -356,8 +376,19 @@ next shot.
   disarms with a banner; only a full-press rising edge in live-view context
   counts, and it is intercepted rather than passed to the stock shooting
   path (no ordinary frame); half-press never triggers;
-  delay counts from the real full-press; a second full-press during delay or
-  shooting cancels. After the delay, bounded waits for idle/live view;
+  delay counts from the real full-press.  Cancel is one latched
+  bit (v54): before the first full press the half press is
+  ignored completely (level, release, repetition, calibration
+  included; stock AF keeps working); after that full press and
+  its 500 ms shutter-free window any new half/full level cancels,
+  as do re-entering the menu (only after the arm was seen out of
+  it) and switching to video, while playback does not.  An
+  exposure is never cut -- the latch is honoured when that frame
+  finishes; calibration checks it between rounds, after analysis
+  and before any table save; cancel takes the existing abort
+  exit (sensor centred, settings and shutter sound restored,
+  switch OFF, no half-group marking), with only the existing
+  canceled banner. After the delay, bounded waits for idle/live view;
   bracketing on = outright refusal with its own banner; VR, image review,
   etc. are snapshotted and restored; unstable camera (baseline gate) = no
   shoot. Own shutter sound is suppressed from arming to series end.
@@ -638,9 +669,10 @@ Z6_STOCK_EG=/path/eg1620_038000.bi sh tests/run.sh  # Z6_BUILD_DIR unset = ../lo
   contracts): main and sub rows register in INIT before finalize, and
   the enable segment after the main row already calls several hosts
   (slow switch, audio stage, grid table, `lamp_set`, JOY/PIXEL input),
-  while grid/HUD/lv go through the published-block-only `get_state`
-  (GRID's enable call can return 3 and later changes re-run
-  `grid_set`; lv is acquired lazily, never in INIT; SLOW's top-LCD
+  while grid dispatch/XMP, HUD and lv go through the
+  published-block-only `get_state` (`grid_set` itself is
+  INIT-usable via `tl_block`; lv is acquired lazily, never in
+  INIT; SLOW's top-LCD
   exposure callback registers lazily from menu callbacks). Do not
   generalise one host's timing to the others, "fix" a lazy
   registration into INIT, or ignore enable-segment return codes.

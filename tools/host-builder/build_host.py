@@ -73,11 +73,11 @@ STOCK = {
 # directory, unless --allow-unpinned (or --no-font) was given, in
 # which case BUILD-REPORT.json records matches_pinned_batch false.
 BATCH = {
-    "name": "release-f2108f45",
+    "name": "release-d5c35687",
     "eg_file": "EG162080.BIN",
     "eg_size": 34815510,
-    "eg_sha256": "f2108f45dc0a115042ef3cef0976567adfa480ed8a83be6e0ba78886dd33631c",
-    "resident_id": 0xDFF4CEC7,
+    "eg_sha256": "d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548",
+    "resident_id": 0xDAB468F7,
 }
 EG_MODULE = b"eg1620_038000.bi"
 
@@ -218,7 +218,7 @@ def main(argv=None):
                          "(default z6-host-output)")
     ap.add_argument("--allow-unpinned", action="store_true",
                     help="accept a product that differs from the "
-                         "pinned camera-tested batch (development "
+                         "pinned current batch (development "
                          "builds only; the report says so)")
     ap.add_argument("--no-font", action="store_true",
                     help="skip the extended font and the Z30 input. "
@@ -343,7 +343,7 @@ def main(argv=None):
 
     print(f"\n{BATCH['eg_file']}: {len(product)} bytes, "
           f"sha256 {digest}")
-    print("matches the pinned camera-tested batch: "
+    print("matches the pinned current batch: "
           + ("yes" if pinned else "NO (see BUILD-REPORT.json)"))
     print(f"output: {out.resolve()}")
     print("Next steps are in README.md: copy EG162080.BIN to the "

@@ -19,6 +19,10 @@
   folder onto it, or double-click and pick a folder in the window);
   the GUI is `z6_pixel_merge.py`, grouping `z6_groups.py`, merge
   core `z6_core.py`, sampling-pattern authority `PATTERNS.md`.
+  `drift.bat`/`drift_check.py` measure per-frame drift of an
+  ordinary burst against its first frame (embedded-preview phase
+  correlation via `z6_core`), to separate tripod/head creep from
+  IBIS hold creep; result lands in `drift-result.txt`.
   No argparse CLI: the first argument, if any, is a folder path
   (a file path opens its parent folder; further arguments are
   ignored, and `--help` would be treated as a path, not help).

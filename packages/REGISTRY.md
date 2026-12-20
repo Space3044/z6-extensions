@@ -27,12 +27,12 @@
 | `0x1A` | HUD 宿主 | 横幅超时 | 是 | `EXT/loader/src/hud_host.py:570` |
 | `0x1D` | 探针公用槽 | LVPRB（当前探针）。同一张卡只放一个探针 | 是 | 仓库外探针 LVPRB（源码不在本仓库） |
 | `0x1E` | AF | 常驻链 | 是 | `EXT/packages/af/af_pkg.py:198` |
-| `0x26` | REMOTE | 常驻轮询，INIT 起占用；v11（现行批 `release-f2108f45`）OFF 闲置 500 ms、在途／ON 恒 100 ms（ON 100 ms 为原厂状态机采样语义，不缩短）。旧 AUTO 已退役，不得再放入存储卡使用 | 是 | `EXT/packages/remote/remote_pkg.py:109` |
+| `0x26` | REMOTE | 常驻轮询，INIT 起占用；v11（现行批 `release-d5c35687`）OFF 闲置 500 ms、在途／ON 恒 100 ms（ON 100 ms 为原厂状态机采样语义，不缩短）。旧 AUTO 已退役，不得再放入存储卡使用 | 是 | `EXT/packages/remote/remote_pkg.py:109` |
 
 survive 指启动后打了进出菜单 clear-all 不清除的标记；「—」表示
 本文件未登记该属性，以源码为准。
 
-不使用定时器的组件：GRID（v4 裁切标记为自建任务 `Z6GRID` 常驻睡眠循环，见下）、JOY、LAMP、DEMO、SOUND 功能包（v7 后台解码为事件唤醒任务 `Z6SNDLD`，无定时器、无睡眠循环），以及菜单、
+不使用定时器的组件：GRID（裁切标记为固件 XMP 接触点的生成时处理函数，无任务）、JOY、LAMP、DEMO、SOUND 功能包（后台解码为事件唤醒任务 `Z6SNDLD`；v9 另有间隔拍摄轮询任务 `Z6SNDIV`，开关开 500 ms／关 1 s 睡眠循环，无定时器），以及菜单、
 input、toplcd、grid、lamp 存储卡指示灯、lv 取景灰度帧宿主（纯拉取，
 轮询节奏由消费者自备——已有链或自建任务；识别 RAM 关联槽
 七个由该宿主独占仲裁，
@@ -48,9 +48,9 @@ input、toplcd、grid、lamp 存储卡指示灯、lv 取景灰度帧宿主（纯
    `af_ensure_worker`／`rm_ensure_worker`：RAM 模板
    `0xC18FE314` 的 0x1c 字节描述符整份克隆，只改名域与 -1，
    栈与优先级不应随意修改；只需更新功能包，无需重刷固件），或复用现有定时器链的节奏（须与该链的归属包协调并在此
-登记）。宿主 tick 多路复用未实现。除 GRID v4 外当前任务均为事件唤醒、
-执行完毕后返回，任务内睡眠轮询皆有界；GRID v4 `Z6GRID` 是
-首个常驻睡眠循环（活跃 50 ms／不活跃 500 ms，回调不返回），
+登记）。宿主 tick 多路复用未实现。除下述一个外当前任务均为事件唤醒、
+执行完毕后返回，任务内睡眠轮询皆有界；SOUND v9 `Z6SNDIV`
+是常驻睡眠循环（开关开 500 ms 只读原厂间隔状态、关 1 s 只读开关本身，回调不返回），
 契约见
    `EXT/loader/FIRMWARE.md` 资源总账。新任务名登记于下方任务名
    表。确需调整槽归属时，先改本文件并说明被让出者的去向。
@@ -119,10 +119,10 @@ input、toplcd、grid、lamp 存储卡指示灯、lv 取景灰度帧宿主（纯
 | --- | --- | --- |
 | `Z6SOUND` | sound 宿主 | `EXT/loader/src/sound_host.py`（`lit_name1`/`lit_name2`） |
 | `Z6PIXEL` | PIXEL | `EXT/packages/pixel/pixel_pkg.py:5437` |
-| `Z6SNDLD` | SOUND 功能包（v7 后台解码） | `EXT/packages/sound/sound_pkg.py:776` |
+| `Z6SNDLD` | SOUND 功能包（后台解码） | `EXT/packages/sound/sound_pkg.py:776` |
+| `Z6SNDIV` | SOUND 功能包（v9 间隔拍摄轮询，常驻睡眠循环：开关开 500 ms／关 1 s，回调不返回） | `EXT/packages/sound/sound_pkg.py`（`iv_ensure_worker`） |
 | `Z6AFPK` | AF | `EXT/packages/af/af_pkg.py`（`af_ensure_worker`） |
 | `Z6RM` + 模板尾 | REMOTE | `EXT/packages/remote/remote_pkg.py`（`rm_ensure_worker`） |
-| `Z6GRID` | GRID v4 裁切标记（常驻睡眠循环） | `EXT/packages/grid/grid_pkg.py`（`grd_ensure_worker`） |
 | `Z6PVRB` | LVPRB 探针（仓库外） | 仓库外探针 LVPRB（源码不在本仓库） |
 
 REMOTE 只覆写名域前四字节，后四字节仍为原厂任务模板的内容，

@@ -5,7 +5,7 @@ Runs the real built callback at 0x1002E000 and the real
 ready_check at 0x1002DE50 from loader-eg.bin; only the stock
 task delay, the two stock card queries and multi_run entry are
 hooked, and the GUI gate word [0xC181F930] is scripted per
-attempt.  Contract (current batch release-f2108f45, 2026-12-19):
+attempt.  Contract (since release-f2108f45, 2026-12-19):
 no fixed delay,
 attempt r7=1..131 with 100 ms between attempts (nominal checks
 0..13000 ms, no sleep after the last), attempts 1..50 require
