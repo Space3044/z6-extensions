@@ -28,6 +28,27 @@ own mode code, not Nikon's two-pass layout.  v52 changes only
 the marker's IO chunking (16KB readback pieces, whole-directory
 reads; same gates, ranges and two-stage commit -- see
 cal_core.c), cutting file-service calls per file, not bytes.
+v53 unifies cancel (AF shape, one latched cancel bit, the
+existing abort=12 exit -- sensor centred, settings and shutter
+sound restored, switch OFF, no half-group marking): after the
+trigger's 500 ms shutter-free window any new half/full level
+cancels; re-entering the menu (only after the arm has been seen
+out of it) or switching to video cancels, playback does not.
+The 25 ms poll timer keeps running through the worker series
+and only latches; an exposure is never cut (the latch is
+honoured as soon as that frame finishes), and calibration
+checks the latch between rounds, after analysis and before any
+table save.  No new HUD text: the existing canceled banner is
+the only prompt.  v54, before v53 ever reached a camera, drops
+its armed half-press-and-release cancel at the maintainer's
+request (half-press focusing is a habit, not a cancel): before
+the first full press the half press is ignored completely --
+level, release and repetition, calibration included, and the
+input handler never eats half bits, so stock AF keeps working
+-- and only a half/full press after that full press and its
+500 ms shutter-free window cancels.  v54 rather than a re-cut
+v53 because a v53 test binary with the other meaning already
+exists (the REMOTE v10 -> v11 shape): one version, one binary.
 
 The calibration/registration/marker core is freestanding C
 (cal_core.c), compiled to a position-independent Thumb blob at
@@ -52,7 +73,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]
 from meta_section import PKG_PIX1  # noqa: E402
 
 CONFIG = dict(
-    file="PIXEL.PATCH", version=52,
+    file="PIXEL.PATCH", version=54,
     pkg=PKG_PIX1, name="PIXEL", order_key=150, summary_prio=0,
     label=("像素变化拍摄", "Pixel shift shooting"), flags=0x303,
     magic_ok=0x5A365031,    # 'Z6P1'
@@ -203,6 +224,9 @@ PIXEL_TIMER_SETEXTRA = 0x1040904A  # survive clear-all mark
 PIXEL_TIMER_ID = 0x16
 PIXEL_TIMER_SLOT = 0xC200D7F0 + PIXEL_TIMER_ID * 0x18
 PIXEL_SW0 = 0xC1F90DF8
+# Photo/video byte (AF au_auto AU_CTX / REMOTE CTX, same
+# stock attribute 0x138D): 0 photo, nonzero video.
+PIXEL_VIDEO_BYTE = 0xC24CC980
 PIXEL_GUI_ROOT = 0xC181F930
 PIXEL_PHASE_BYTE = 0xC183DF3C
 PIXEL_READY_WORD = 0xC2376DAC   # bit 0x20 = release-ready
@@ -306,7 +330,16 @@ def _pixel_fns(man):
     press can never trigger; bit3 shutter_eaten v17:
     full-press event down eaten at the publisher hook,
     matching up eaten, cleared on up / arm / disarm /
-    back-to-phase-1), +0x200 input register ok
+    back-to-phase-1; v53 cancel bits in the same word:
+    bit4 left_menu -- a non-menu context has been seen
+    since arm, so only a LATER menu root cancels; bit7
+    post_clean -- the trigger's 500 ms shutter-free
+    window finished, any new half/full level cancels
+    (bits5-6 unused: v53's armed half gesture and its
+    prev-half level, removed in v54).  pix_cancel_poll
+    writes bit4 and latches bit0, the phase-2 clean
+    window writes bit7; arm zeroes the whole word,
+    disarm clears bits0-7), +0x200 input register ok
     (v14; arm fails closed abort=15 if 0), +0x204 gate-
     miss count (v16, logged miss= in END/ARM abort),
     +0x208 v18/v19 shutter-layer counters (8 bytes:
@@ -2454,8 +2487,9 @@ pix_log_d2:
     pop.w {{pc}}
 pix_interval_wait:
     @ v30: wait snap_interval_sec (+0x2f4) seconds in
-    @ 100 ms polls; -> r0 1 done / 0 cancel bit set
-    @ (second full press).  Worker context, preserves
+    @ 100 ms polls; -> r0 1 done / 0 cancel (v53: the
+    @ full pix_cancel_poll set, not just a second full
+    @ press).  Worker context, preserves
     @ r4-r9 (r5 = polls left).
     push.w {{r5, lr}}
     ldr r5, [r4, #0x2f4]
@@ -2464,8 +2498,8 @@ pix_interval_wait:
     movs r0, #10
     mul r5, r5, r0
 pix_int_loop:
-    ldr r0, [r4, #0x1a4]
-    tst.w r0, #1
+    bl pix_cancel_poll
+    cmp r0, #0
     bne.w pix_int_cancel
     movs r0, #100
     bl pix_delay
@@ -2692,8 +2726,9 @@ pix_base_done:
     str r0, [r4, #0x110]
 pix_frame_loop:
     @ v11: gate before the frame0 pre-move only; later
-    @ frames are gated pre-capture below (half bit
-    @ reasserts hands-off during the series, header).
+    @ frames are gated pre-capture below.  v53: the
+    @ 25 ms timer also latches cancel through the moves,
+    @ so a short half tap between gates is not lost.
     ldr r8, [r4, #0x110]
     cmp r8, #0
     bne.w pix_frame_go
@@ -2800,6 +2835,21 @@ pix_settle_go:
     ldr r0, [r4, #0x110]
     adds r0, #1
     str r0, [r4, #0x110]
+    @ v53: a cancel latched during the exposure is
+    @ honoured the moment the frame is done -- no next
+    @ move, no settle.  The LAST frame is the one
+    @ exception: the group is complete, so it centres
+    @ and marks normally instead of being thrown away
+    @ (calibration re-checks the latch after the series,
+    @ before analysis, so a last-frame cancel there
+    @ still stops the calibration).
+    ldr r1, [r4, #0x2e0]
+    cmp r0, r1
+    bhs.w pix_frame_post
+    bl pix_cancel_poll
+    cmp r0, #0
+    bne.w pix_abort_touched
+pix_frame_post:
     movw r0, #500
     bl pix_delay
     @ v30 interval: extra wait between frames only
@@ -3863,22 +3913,121 @@ pix_shutter_bits:
     mov.w r1, #0xf0000000
     and.w r0, r0, r1
     pop.w {{r3, pc}}
+pix_cancel_poll:
+    @ v53 unified cancel, AF shape.  -> r0 1 cancel
+    @ latched (input bit0, the existing abort=12 exit)
+    @ / 0 keep going.  Preserves r4-r9; no log, no IO,
+    @ so the 25 ms timer, the worker waits and the cal
+    @ yield can all call it.  Rules, in order:
+    @ - menu: a non-menu context first sets left_menu
+    @   (bit4); only a menu root seen AFTER that cancels
+    @   (arming itself exits the menu, and the exit
+    @   transition must never self-cancel).  Playback /
+    @   image review (ctx 2) never cancels.
+    @ - video: photo/video byte nonzero once out of the
+    @   menu cancels (arming from the video menu exits
+    @   into video live view and cancels on that poll).
+    @ - post_clean (bit7, trigger shutter-free 500 ms
+    @   done): any half/full level on the physical input
+    @   word (0xC1F90DF8, half 0xA0000000 both grips,
+    @   full 0x50000000) is a new press and cancels.
+    @   Sampling bound, stated plainly: a tap shorter
+    @   than the 25 ms poll can be missed whole; a human
+    @   tap is far longer.
+    @ - before post_clean the keys are ignored HERE
+    @   completely (v54).  Armed: half-press focusing --
+    @   level, release, repetition, either grip, in any
+    @   context -- neither cancels nor latches anything,
+    @   so nothing from it can be carried into the series
+    @   (bit7 is the only door to a key cancel, and it is
+    @   set only after 20 consecutive shutter-free polls;
+    @   a half level inside that window just resets the
+    @   count in phase 2).  The input handler never eats
+    @   half bits either, so stock AF keeps working, and
+    @   it still owns the full edges alone: first full
+    @   triggers, a second full while owned cancels, a
+    @   gate-miss press is poisoned.  Calibration arms
+    @   through the same phases, so it reads the same.
+    @ Writes are merges, not the stale word: only bit4
+    @ (and bit0 on a latch) is ORed into a fresh load, and
+    @ a poll that changed nothing stores nothing -- the
+    @ input handler's bits1-3, set from another task
+    @ while this poll ran, cannot be written back away.
+    @ Failure shape is the old one either way: the latch
+    @ only ever routes to centre/restore/OFF, never to a
+    @ move or a capture, and an exposure in progress is
+    @ never cut (callers honour it between frames).
+    push.w {{r5, r6, r7, lr}}
+    ldr r7, [r4, #0x1a4]
+    tst.w r7, #1
+    bne.w pix_cx_yes
+    bl pix_context
+    mov r5, r0
+    bl pix_shutter_bits
+    mov r6, r0
+    str r6, [r4, #0x1b8]
+    ldr r7, [r4, #0x1a4]
+    tst.w r7, #1
+    bne.w pix_cx_yes
+    cmp r5, #0
+    bne.w pix_cx_out
+    tst.w r7, #16
+    bne.w pix_cx_latch
+    b.w pix_cx_keys
+pix_cx_out:
+    orr.w r7, r7, #16
+{mov32('r3', PIXEL_VIDEO_BYTE)}    ldrb r0, [r3]
+    cmp r0, #0
+    bne.w pix_cx_latch
+pix_cx_keys:
+    tst.w r7, #128
+    beq.w pix_cx_keep
+    cmp r6, #0
+    bne.w pix_cx_latch
+    b.w pix_cx_keep
+pix_cx_latch:
+    and.w r7, r7, #16
+    orr.w r7, r7, #1
+    ldr r0, [r4, #0x1a4]
+    orr.w r0, r0, r7
+    str r0, [r4, #0x1a4]
+    dmb sy
+pix_cx_yes:
+    movs r0, #1
+    pop.w {{r5, r6, r7, pc}}
+pix_cx_keep:
+    and.w r7, r7, #16
+    ldr r0, [r4, #0x1a4]
+    orr.w r1, r0, r7
+    cmp r1, r0
+    beq.w pix_cx_no
+    str r1, [r4, #0x1a4]
+pix_cx_no:
+    movs r0, #0
+    pop.w {{r5, r6, r7, pc}}
 pix_frame_gate:
-    @ -> r0 1 continue / 0 full press (abort=12).
-    @ v11 (real log): half bit 0x80000000 reasserts
-    @ hands-off after MOVE0, so half-only never aborts:
-    @ poll 25 ms max 20, 4 consecutive zero continue
-    @ early, full bits 0x50000000 (both grips) abort
-    @ at once, half-only for the whole window logs
-    @ SWGATE half frame=<n> and continues.  Last bits
-    @ kept at +0x1b8 for END.  Worker context.
+    @ -> r0 1 continue / 0 cancel (abort=12).
+    @ v11 (real log): half bit 0x80000000 was seen to
+    @ reassert hands-off after MOVE0 on the v10 shutter
+    @ layer, so half-only used to continue.  v53 is the
+    @ deliberate reversal the unified cancel asks for:
+    @ post_clean, any half/full level latches cancel in
+    @ pix_cancel_poll and this gate refuses at once.
+    @ The v10 observation is exactly what the hands-off
+    @ camera test has to clear -- if the current shutter
+    @ layer still reasserts half by itself, the series
+    @ cancels safely (centre/restore/OFF) instead of
+    @ shooting, and half-cancel must not ship.  The
+    @ bounded 20x25 ms window / SWGATE line stay only as
+    @ the unreachable-while-post_clean safety shape.
+    @ Last bits kept at +0x1b8 for END.  Worker context.
     @ Preserves r4-r9.
     push.w {{r5, r6, lr}}
     movs r5, #0
     movs r6, #0
 pix_fg_loop:
-    ldr r0, [r4, #0x1a4]
-    tst.w r0, #1
+    bl pix_cancel_poll
+    cmp r0, #0
     bne.w pix_fg_no
     bl pix_shutter_bits
     str r0, [r4, #0x1b8]
@@ -3911,6 +4060,8 @@ pix_fg_ok:
     movs r0, #1
     pop.w {{r5, r6, pc}}
 pix_fg_no:
+    bl pix_shutter_bits
+    str r0, [r4, #0x1b8]
     movs r0, #0
     pop.w {{r5, r6, pc}}
 pix_s_swgate:
@@ -3989,7 +4140,7 @@ pix_disarm_log:
     str r0, [r4, #0x15c]
     str r0, [r4, #0x214]
     ldr r0, [r4, #0x1a4]
-    bic.w r0, r0, #15
+    bic.w r0, r0, #255
     str r0, [r4, #0x1a4]
     bl pix_timer_stop_ours
     bl pix_sound_restore
@@ -4141,8 +4292,12 @@ pix_tcb_checks:
     ldr r0, [r4, #0x1a8]
     cmp r0, #0
     beq.w pix_tcb_exit0
-    ldr r0, [r4, #0x1a4]
-    tst.w r0, #1
+    @ v53/v54: one cancel set for every armed phase (menu
+    @ re-entry, video, post-clean half/full level, plus
+    @ the handler's second-full-press bit; half before
+    @ the trigger is focusing, never a cancel).
+    bl pix_cancel_poll
+    cmp r0, #0
     beq.w pix_tcb_deadline
     movs r0, #12
     bl pix_disarm_log
@@ -4212,6 +4367,12 @@ pix_tcb_phase2:
     str r0, [r4, #0x1b0]
     cmp r0, #20
     blo.w pix_tcb_rearm
+    @ v53: shutter clean for the full 500 ms (20 polls,
+    @ any half/full level reset the count above) -- from
+    @ here, and only here, a new half/full level cancels.
+    ldr r0, [r4, #0x1a4]
+    orr.w r0, r0, #128
+    str r0, [r4, #0x1a4]
     movs r0, #3
     str r0, [r4, #0x1a8]
     movs r0, #0
@@ -4263,7 +4424,13 @@ pix_tcb_pend:
     dmb sy
     ldr r0, [r4, #0x1f4]
     movs r1, #1
-{call('r3', PIXEL_TASK_SIGNAL)}    b.w pix_tcb_done
+{call('r3', PIXEL_TASK_SIGNAL)}    @ v53: keep the 25 ms poll alive through the worker
+    @ series (running branch below only latches cancel);
+    @ the worker stops it before clearing running.  A
+    @ failed start is ignored, never a disarm: the
+    @ worker's own waits and gates still poll.
+    bl pix_timer_start
+    b.w pix_tcb_done
 pix_tcb_wait:
     ldr r0, [r4, #0x1d8]
     adds r0, #1
@@ -4277,11 +4444,17 @@ pix_tcb_wait:
     b.w pix_tcb_produce
 pix_tcb_back1:
     @ menu root only (never playback): back to phase 1,
-    @ eaten-press latch cleared (fresh press required)
+    @ eaten-press latch cleared (fresh press required).
+    @ v53: unreachable in the normal shape (a menu root
+    @ after left_menu cancels in pix_tcb_checks first);
+    @ kept as the safety shape, and it must drop the
+    @ post_clean bit too (mask 239 = bits0-3,5-7, left_menu
+    @ kept) or the next half level would cancel a fresh
+    @ phase 1 -- focusing must stay free there (v54).
     movs r0, #0
     str r0, [r4, #0x15c]
     ldr r0, [r4, #0x1a4]
-    bic.w r0, r0, #15
+    bic.w r0, r0, #239
     str r0, [r4, #0x1a4]
     movs r0, #1
     str r0, [r4, #0x1a8]
@@ -4302,14 +4475,23 @@ pix_tcb_exit0:
     bl pix_log_event
     b.w pix_tcb_done
 pix_tcb_running:
-    @ cb during series: count only (poll already counted
-    @ above) -- no context/seen/log; appending to the log
-    @ buffer would race the worker writer.  The count
-    @ lands in the END line (exits=) if it arrives before
-    @ END is composed.
+    @ cb during series: count + v53 cancel latch only --
+    @ no seen/log; appending to the log buffer would race
+    @ the worker writer, and pix_cancel_poll writes only
+    @ the input bits (plus pix_context's last-root/ctx
+    @ words, which the worker only reads for log lines).
+    @ This is what catches a short half tap, a menu entry
+    @ or a video switch during a move, a settle, an
+    @ exposure or cal analysis; the worker honours the
+    @ latch between frames / rounds, never mid-exposure.
+    @ The count lands in the END line (exits=) if it
+    @ arrives before END is composed.  Re-arm failure is
+    @ ignored (worker gates still poll), never a disarm.
     ldr r0, [r4, #0x1ec]
     adds r0, #1
     str r0, [r4, #0x1ec]
+    bl pix_cancel_poll
+    bl pix_timer_start
     b.w pix_tcb_done
 pix_tcb_timeout:
     movs r0, #10
@@ -5103,6 +5285,10 @@ pix_cap_zero:
     movs r8, #0
     movs r9, #0
 pix_cap_wait:
+    @ v53: latch-only during the exposure (50 ms here,
+    @ 25 ms timer alongside); the frame always finishes,
+    @ the frame loop honours the latch right after.
+    bl pix_cancel_poll
     cmp r7, #400
     bhs.w pix_cap_no
     ldr r0, [r4, #0x118]
@@ -5283,9 +5469,11 @@ pix_wait_trigger:
     @ review ctx=2 / menu ctx=0 keep waiting).  Poll
     @ 100 ms, WAIT line at start + per second + on
     @ done/timeout/touched, each flushed.  Bound
-    @ delay+23000 ms from press.  Full bits cancel
-    @ (half-only reasserts hands-off, v11: never cancel
-    @ on half).  press_ms == 0 (unreachable via the
+    @ delay+23000 ms from press.  v53: the full
+    @ pix_cancel_poll set cancels here too (the delay is
+    @ post_clean, so a new half level counts; menu
+    @ re-entry and video count, playback keeps waiting).
+    @ press_ms == 0 (unreachable via the
     @ timer producer) starts the settle from now.
     @ Worker context; preserves r4-r9.
     push.w {{r5, r6, r7, r8, r9, lr}}
@@ -5315,11 +5503,8 @@ pix_wait_loop:
     mov r9, r0
     bl pix_shutter_bits
     str r0, [sp]
-    ldr r0, [r4, #0x1a4]
-    tst.w r0, #1
-    bne.w pix_wait_touched
-    ldr r0, [sp]
-{mov32('r1', 0x50000000)}    tst.w r0, r1
+    bl pix_cancel_poll
+    cmp r0, #0
     bne.w pix_wait_touched
     @ v44: countdown / preparing banner, republished
     @ only when the displayed second changes (the host
@@ -5563,6 +5748,10 @@ pix_worker_cal_fail:
 pix_worker_normal:
     bl pix_step2
 pix_worker_after:
+    @ v53: stop the series cancel poll before running
+    @ clears (a cb already in flight can only latch into
+    @ a finished series or log the one stale EXIT).
+    bl pix_timer_stop_ours
     movs r0, #0
     str r0, [r4, #0xc]
     str r0, [r4, #0x320]
@@ -6401,7 +6590,8 @@ pix_cal_prepare:
     @ -> r0 frames / 0 alloc fail.  Preserves r4-r9.
     @ v43/v47: CalWs 9956B (Thumb sizeof, marker plans
     @ appended) + CalOps 68B at
-    @ +12288 in a 16384B malloc; valid_mask +292.
+    @ +12288 in a 16384B malloc (v53 CalOps 72B, the
+    @ canceled callback appended at +68); valid_mask +292.
     push.w {{r5, r6, r7, r8, r9, lr}}
     sub sp, #16
     mov r5, r0
@@ -6480,6 +6670,9 @@ pix_prep_have_ws:
     adr.w r0, pix_ops_ui
     adds r0, #1
     str r0, [r9, #64]
+    adr.w r0, pix_ops_canceled
+    adds r0, #1
+    str r0, [r9, #68]
     adr.w r0, pix_positions_lit
     ldr r0, [r0, #4]
     adds r0, r0, r7
@@ -6767,12 +6960,28 @@ pix_ops_flush:
     pop.w {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 pix_ops_delay:
     @ (ctx, ms) task sleep; v33 yield between patches
-    @ during registration compute.
+    @ during registration compute.  v53: latch cancel
+    @ on the way through too (the 25 ms timer is the
+    @ other sampler; analysis itself is never cut, the
+    @ round boundary in cal_run honours the latch).
     push.w {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     sub sp, #4
     mov r4, r0
-    mov r0, r1
+    mov r5, r1
+    bl pix_cancel_poll
+    mov r0, r5
     bl pix_delay
+    add sp, #4
+    pop.w {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+pix_ops_canceled:
+    @ (ctx) -> r0 1 cancel latched / 0 (v53 cal_run
+    @ round boundaries; polls fresh, so a level still
+    @ held at the boundary counts even if every sampler
+    @ somehow missed it).
+    push.w {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
+    sub sp, #4
+    mov r4, r0
+    bl pix_cancel_poll
     add sp, #4
     pop.w {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 pix_ops_scan:
@@ -6845,9 +7054,11 @@ pix_ops_prepare_round:
     str r0, [r4, #0xc]
     str r0, [r4, #0x320]
     str r0, [r4, #0x15c]
-    ldr r0, [r4, #0x1a4]
-    bic.w r0, r0, #1
-    str r0, [r4, #0x1a4]
+    @ v53: the cancel bit is NOT cleared here any more.
+    @ It used to be, which swallowed a cancel pressed
+    @ during the previous round's analysis; cal_run now
+    @ checks the latch before this call, and anything
+    @ latched after that check stops the round in WAIT.
     cmp r5, #1
     bls.w pix_ops_pr_done
     bl pix_log_write

@@ -162,6 +162,7 @@ class Run:
         uc.mem_map(0xCC42F000, 0x1000)  # stable-word alias
         uc.mem_map(0xCD5F9000, 0x10000)  # video diag alias
         uc.mem_map(0xC2900000, 0x100000)  # toplcd attr array
+        uc.mem_map(0xC24CC000, 0x1000)  # photo/video byte (PIXEL v53 cancel, AF)
         for i in range(0x22):
             uc.mem_write(0xC29A8554 + i * 4, struct.pack("<i", -1))
         uc.mem_write(0xC29A8554 + 4, struct.pack("<i", 2))  # 30"

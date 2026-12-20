@@ -145,6 +145,16 @@ typedef struct {
      * Called only at prepare/round/analysis/save/final
      * boundaries, never between a move and its capture. */
     void (*ui)(void *ctx, int code);
+    /* v53 unified cancel (may be NULL): nonzero once the
+     * package's cancel latch is set (half/full press, menu
+     * re-entry, video).  cal_run checks it only at round
+     * boundaries -- before a round, after its series and
+     * after analysis, before any adjust or table save --
+     * so an exposure or an analysis is never cut in the
+     * middle, and a cancel pressed during analysis can
+     * neither be swallowed by the next round nor save a
+     * table the user just cancelled. */
+    int (*canceled)(void *ctx);
 } CalOps;
 
 /* Load PIXELCAL.DAT (if valid), fill cur_pos/ideal for
