@@ -66,6 +66,19 @@ RESIDENT_PARTS = [
     (0x102973BE, 0x102973BE + 4),   # HUD traverse hook
     (0x101E5352, 0x101E5352 + 4),   # access-lamp light-on hook
     (0x10194902, 0x10194902 + 4),  # grid xmp crd closing hook
+    (0x111CB0D6, 0x111CB9D0),  # H cave wide-af host
+    (0x10073b82, 0x10073b82 + 4),  # wide-af hook
+    (0x10073e1a, 0x10073e1a + 4),  # wide-af hook
+    (0x100b9162, 0x100b9162 + 4),  # wide-af hook
+    (0x100bb492, 0x100bb492 + 4),  # wide-af hook
+    (0x100bb560, 0x100bb560 + 4),  # wide-af hook
+    (0x1016a3b6, 0x1016a3b6 + 12),  # wide-af hook
+    (0x1016a606, 0x1016a606 + 12),  # wide-af hook
+    (0x1016b7dc, 0x1016b7dc + 14),  # wide-af hook
+    (0x1016e59c, 0x1016e59c + 10),  # wide-af hook
+    (0x10368880, 0x10368880 + 10),  # wide-af hook
+    (0x10368358, 0x10368358 + 10),  # wide-af hook
+    (0x104394e0, 0x104394e0 + 10),  # wide-af hook
 ]
 
 

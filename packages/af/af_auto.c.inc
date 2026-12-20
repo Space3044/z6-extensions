@@ -49,6 +49,15 @@
 #define AU_READY  0xC2376DACu /* 只记不门 (脱手时为 0, PIXEL 教训) */
 #define AU_TV     0xC24CD9C0u /* DSID 0x204 当前 Tv24 (REMOTE v9/SLOW 同址) */
 #define AU_20D    0xC24CD9E4u /* DSID 0x20d: 非零 = Bulb/Time (同上) */
+#define AU_AFPKT  0xC23514F4u /* 原厂 AF 显示包 (帧组装 0x1016B6C0 的固定
+                                 出参, 字面量 0x1016B71C): +44 区域
+                                 (ctx+0x20 起 0x4C 拷贝), +90 坐标系
+                                 宽高两 u16, +94 当前 AF 区域框 XYXY
+                                 i16 (ctx+0xE0 起 12B 拷贝, 0x1016B7C0).
+                                 原厂每帧自己组装, 与本包宽 L 侦测
+                                 开关无关; +90 是坐标系的实证:
+                                 0x1016A17C 无主体时中心取 +90/+92
+                                 各一半, 主体框中心与框同系. */
 
 #ifndef AU_SETTINGS
 #define AU_SETTINGS(h) ((const u8 *)(unsigned long)(h)->settings)
@@ -145,8 +154,10 @@ static const u16 AU_T_NOCOND_ZH[] = {0x8bf7,0x5f00,0x542f,0x4e3b,0x4f53,0x68c0,0
 static const u16 AU_T_NOCOND_EN[] = {0x45,0x6e,0x61,0x62,0x6c,0x65,0x20,0x73,0x75,0x62,0x6a,0x65,0x63,0x74,0x20,0x6f,0x72,0x20,0x6d,0x6f,0x74,0x69,0x6f,0x6e,0}; /* Enable subject or motion */
 static const u16 AU_T_NEEDAF_ZH[] = {0x4e3b,0x4f53,0x68c0,0x6d4b,0x9700,0x8981,0x81ea,0x52a8,0x5bf9,0x7126,0}; /* 主体检测需要自动对焦 */
 static const u16 AU_T_NEEDAF_EN[] = {0x53,0x75,0x62,0x6a,0x65,0x63,0x74,0x20,0x64,0x65,0x74,0x65,0x63,0x74,0x69,0x6f,0x6e,0x20,0x6e,0x65,0x65,0x64,0x73,0x20,0x41,0x46,0}; /* Subject detection needs AF */
-static const u16 AU_T_AREA_ZH[] = {0x8bf7,0x7528,0x81ea,0x52a8,0x533a,0x57df,0x41,0x46,0}; /* 请用自动区域AF */
-static const u16 AU_T_AREA_EN[] = {0x53,0x65,0x74,0x20,0x61,0x75,0x74,0x6f,0x2d,0x61,0x72,0x65,0x61,0x20,0x41,0x46,0}; /* Set auto-area AF */
+static const u16 AU_T_AREA_ZH[] = {0x8bf7,0x7528,0x81ea,0x52a8,0x533a,0x57df,0x6216,0x5bbd,0x533a,0x57df,0x41,0x46,0x28,0x4c,0x29,0}; /* 请用自动区域或宽区域AF(L) */
+static const u16 AU_T_AREA_EN[] = {0x53,0x65,0x74,0x20,0x61,0x75,0x74,0x6f,0x2d,0x61,0x72,0x65,0x61,0x20,0x6f,0x72,0x20,0x77,0x69,0x64,0x65,0x20,0x4c,0x20,0x41,0x46,0}; /* Set auto-area or wide L AF */
+static const u16 AU_T_WIDEL_ZH[] = {0x8bf7,0x5f00,0x542f,0x5bbd,0x533a,0x57df,0x41,0x46,0x28,0x4c,0x29,0x4fa6,0x6d4b,0}; /* 请开启宽区域AF(L)侦测 */
+static const u16 AU_T_WIDEL_EN[] = {0x54,0x75,0x72,0x6e,0x20,0x6f,0x6e,0x20,0x77,0x69,0x64,0x65,0x2d,0x61,0x72,0x65,0x61,0x20,0x41,0x46,0x20,0x4c,0x20,0x64,0x65,0x74,0x65,0x63,0x74,0x69,0x6f,0x6e,0}; /* Turn on wide-area AF L detection */
 static const u16 AU_T_DET_ZH[] = {0x8bf7,0x5f00,0x542f,0x4eba,0x8138,0x4eba,0x773c,0x68c0,0x6d4b,0}; /* 请开启人脸人眼检测 */
 static const u16 AU_T_DET_EN[] = {0x54,0x75,0x72,0x6e,0x20,0x6f,0x6e,0x20,0x66,0x61,0x63,0x65,0x2f,0x65,0x79,0x65,0x20,0x64,0x65,0x74,0x65,0x63,0x74,0x69,0x6f,0x6e,0}; /* Turn on face/eye detection */
 static const u16 AU_T_BULB_ZH[] = {0x81ea,0x52a8,0x62cd,0x6444,0x4e0d,0x652f,0x6301,0x42,0x95e8,0}; /* 自动拍摄不支持B门 */
@@ -155,7 +166,8 @@ enum { AU_H_TRAP=0, AU_H_TRAP_AFON, AU_H_AUTO, AU_H_MENU, AU_H_VIDEO,
        AU_H_TRAP_OFF, AU_H_AUTO_OFF, AU_H_NOVIEW, AU_H_LV, AU_H_REFUSED, AU_H_CAPTO,
        AU_H_BUSY, AU_H_RETRY, AU_H_WAITEXP, AU_H_TRAPMF,
        AU_H_REL, AU_H_SELF, AU_H_BRK, AU_H_NOCOND, AU_H_NEEDAF,
-       AU_H_AREA, AU_H_DET, AU_H_BULB, AU_H_TRAP_DET, AU_H_TRAP_PAU };
+       AU_H_AREA, AU_H_DET, AU_H_BULB, AU_H_TRAP_DET, AU_H_TRAP_PAU,
+       AU_H_WIDEL };
 typedef struct { u32 size_ver, token, flags, timeout; const void *text;
                  u32 reserved[3], geom, xy, wh; } AuDesc;
 _Static_assert(sizeof(void *) != 4 || sizeof(AuDesc) == 44, "hud desc");
@@ -174,6 +186,7 @@ static void au_hud(const AfHost *h, u32 which) {
     case AU_H_NOCOND: table[0] = AU_T_NOCOND_ZH; table[1] = AU_T_NOCOND_EN; break;
     case AU_H_NEEDAF: table[0] = AU_T_NEEDAF_ZH; table[1] = AU_T_NEEDAF_EN; break;
     case AU_H_AREA: table[0] = AU_T_AREA_ZH; table[1] = AU_T_AREA_EN; break;
+    case AU_H_WIDEL: table[0] = AU_T_WIDEL_ZH; table[1] = AU_T_WIDEL_EN; break;
     case AU_H_DET:  table[0] = AU_T_DET_ZH;  table[1] = AU_T_DET_EN;  break;
     case AU_H_MENU: table[0] = AU_T_MENU_ZH; table[1] = AU_T_MENU_EN; break;
     case AU_H_VIDEO: table[0] = AU_T_VIDEO_ZH; table[1] = AU_T_VIDEO_EN; break;
@@ -389,6 +402,7 @@ static void au_disarm(AuState *s, const AfHost *h, u32 now, u32 reason,
       case AU_R_NOCOND:  w = AU_H_NOCOND; break;
       case AU_R_NEED_AF: w = AU_H_NEEDAF; break;
       case AU_R_AREA:    w = AU_H_AREA; break;
+      case AU_R_WIDEL:   w = AU_H_WIDEL; break;
       case AU_R_DETECT:  w = AU_H_DET; break;
       case AU_R_BULB:    w = AU_H_BULB; break;
       default:           w = s->mode == AU_MODE_TRAP ? AU_H_TRAP_OFF
@@ -412,9 +426,19 @@ static u32 au_focus_cfg_ok(AuState *s) {
    * (它只有识别模式有帧), Z6 帧来源决定的, 非抄错; 合焦门
    * 仍走 mq/未合焦时设置. 主体开着仍要 AF 自动区域+检测,
    * 顺序即提示优先级: 先模式, 再区域, 最后检测开关. */
+  /* 区域切换口径 (2026-12-20 用户确认): 上膛后在支持的配置
+   * 之间切换不解除、继续跑, 触发区跟随当前区域 (自动=中央
+   * 三档, 宽 L=L 框, 见 au_area_snapshot), 切区域/移框清运动
+   * 差分历史与面积锁存防误触发; 只有切到不支持的配置才走
+   * 2 秒确认解除. 纯运动不查区域. 主体 (探针真机已证宽 L
+   * 脱手检测约 30/s、眼框在槽, 2026-12-20): 自动区域, 或
+   * 宽 L + 宽 L 侦测开关开 + a4 开; 宽 L 开关关单独提示开
+   * 开关, 不是笼统区域不对. wide_on 是 tick 传进来的开关原值
+   * (不进 eff, 上膛暂停误杀不了). */
   if (!s->set[AU_SET_SUBJECT]) return 0;
   if (mode == 0) return AU_R_NEED_AF;
-  if (area != 6) return AU_R_AREA;
+  if (area == 4 && !s->wide_on) return AU_R_WIDEL;
+  if (area != 6 && area != 4) return AU_R_AREA;
   if (!AU_RD8(AU_DETECT)) return AU_R_DETECT;
   return 0;
 }
@@ -514,8 +538,20 @@ static void au_eff_clear(AuState *s) {
  * (不然拍一组等 5s, 锁存就没了).
  * 返回三槽最大原始面积, 0=无主体/无框; cur_* 同步写好,
  * 中心折 384x256 系写 cx/cy. */
+static int au_in_area(AuState *s, i32 cx, i32 cy);  /* 下 (宽 L 框/中央三档) */
 static u32 au_box(AuState *s, u32 now, i32 *cx, i32 *cy) {
   s->cur_box = s->cur_eff = 0; s->cur_slot = 0;
+  /* 引擎新鲜度 (v18): 现有判定原本无新鲜度门 -- 宽 L 探针
+   * 真机实证 CV 停后 (菜单/待机尾部 sub=0 一百多秒) 状态3/
+   * 有效位/三槽旧框原样留着不刷新. 取景里 CV 约 30/s 在跑,
+   * 但宽 L 主体不许拿陈旧框开火: 引擎帧计数 S+0x3C (真机约
+   * 28/s) 必须先被看见动过、且最近一次变化在 500ms 内.
+   * 只门宽 L: 自动区域是已真机跑通的旧行为, 不顺手改. */
+  { u32 ec = AU_RD32(AU_S + 0x3C);
+    if (!s->eng_seen) { s->eng_seen = 1; s->eng_cnt = ec; s->eng_ms = 0; }
+    else if (ec != s->eng_cnt) { s->eng_cnt = ec; s->eng_ms = now; }
+    if (s->tarea_wide &&
+        (!s->eng_ms || (i32)(now - s->eng_ms) > 500)) return 0; }
   if (AU_RD8(AU_S + 0x10) != 3 || !AU_RD32(AU_S + 0x38)) {
     if (s->eff_latch) {
       if (!s->eff_lost) { s->eff_lost = 1; s->eff_lost_ms = now; }
@@ -536,6 +572,12 @@ static u32 au_box(AuState *s, u32 now, i32 *cx, i32 *cy) {
     i32 x2 = AU_RDI16(e + 4), y2 = AU_RDI16(e + 6);
     if (x2 <= x1 || y2 <= y1 || x1 < 0 || y1 < 0 ||
         x2 > 6048 || y2 > 4024) continue;
+    /* 宽 L 先按 L 框过滤再选最大 (探针实证槽里框内框外主体
+     * 都在, 列表没按 L 过滤; 不先过滤, 框外大框抢最大槽,
+     * 框内真主体反而被区域门挡掉). 自动区域三槽全读照旧. */
+    if (s->tarea_wide &&
+        !au_in_area(s, (x1 + x2) / 2 * 384 / 6048,
+                    (y1 + y2) / 2 * 256 / 4024)) continue;
     u32 a = (u32)(x2 - x1) * (u32)(y2 - y1);
     if (!i) box0 = a;   /* 当前选中框 (眼框在这槽) */
     if (a > best) { best = a; s->cur_slot = (u8)i;
@@ -566,7 +608,70 @@ static u32 au_box(AuState *s, u32 now, i32 *cx, i32 *cy) {
   if (s->cur_eff > s->dg_maxeff) s->dg_maxeff = s->cur_eff;
   return best;
 }
+static void au_motion_reset(AuState *s);   /* af_motion.c.inc (下) */
+/* 目标区域快照 (v18, 用户拍板): 宽区域 L (区域 4) 下目标区域
+ * = L 框本身, 菜单全画面/中央 1/2/中央 1/3 不生效 (框放哪
+ * 哪儿就是触发区, 与 Z9 自动拍摄同口径); 其余区域照旧中央
+ * 三档. 主体条件首版仍只认自动区域, 但判区走同一 au_in_area,
+ * 将来主体放宽到宽 L 时主体框中心自然按 L 框判.
+ * L 框读原厂 AF 显示包 (AU_AFPKT): 原厂帧组装每帧从 ctx 拷
+ * 坐标系宽高 + 区域框, 侦测开关关着照样有, 不依赖宽 L 钩子
+ * (钩内 ROI 只在开关开时存在, 且是当帧 CV 请求里的, tick 拿
+ * 不到). 坐标系不假设 6048x4024: 用包里自带的宽高换算到
+ * 384x256, x/y 分开算 (两轴比例差约 0.2%; DX 等影像区域下
+ * 宽高随平面走, 取景灰度帧同平面). 左/上向下取整、右/下
+ * 向上取整, 不缩框; 框先钳进坐标系 (原厂框理应在内, 越界
+ * 边钳掉不整框作废).
+ * 显示包是原厂任务在写的活内存, 无锁读可能撕裂: 区域/宽高/
+ * 框整组读两遍, 两遍一致且包内区域也是 4 才认. 读不到/
+ * 不合格 (宽高零、框无面积、撕裂、包区域对不上) = 宽 L 下
+ * 本 tick 不触发, 绝不回退中央偷偷触发; dg_roi_bad 计数,
+ * 探针版 WIDEL.LOG 的 ta= 字段看得见.
+ * 区域/框/有效性一变就清运动历史: 格差分本身全帧可比, 但
+ * 重心历史混两个区域会把「触发区挪了」算成主体速度 (移框
+ * 瞬间变化格集合跳变, 重心凭空位移). 清完下一帧只存不判,
+ * 移框期间不触发, 停稳后正常差分. */
+static void au_area_snapshot(AuState *s) {
+  u8 wide = AU_RD8(AU_MSG + 0x44) == 4, valid = 0;
+  i16 box[4] = {0, 0, 0, 0};
+  if (wide) {
+    i32 a = AU_RD8(AU_AFPKT + 0x44);
+    i32 w = AU_RD16(AU_AFPKT + 0x90), h = AU_RD16(AU_AFPKT + 0x92);
+    i32 x1 = AU_RDI16(AU_AFPKT + 0x94), y1 = AU_RDI16(AU_AFPKT + 0x96);
+    i32 x2 = AU_RDI16(AU_AFPKT + 0x98), y2 = AU_RDI16(AU_AFPKT + 0x9A);
+    if (a == 4 && AU_RD8(AU_AFPKT + 0x44) == a &&
+        AU_RD16(AU_AFPKT + 0x90) == w && AU_RD16(AU_AFPKT + 0x92) == h &&
+        AU_RDI16(AU_AFPKT + 0x94) == x1 && AU_RDI16(AU_AFPKT + 0x96) == y1 &&
+        AU_RDI16(AU_AFPKT + 0x98) == x2 && AU_RDI16(AU_AFPKT + 0x9A) == y2 &&
+        w > 0 && h > 0 && x2 > x1 && y2 > y1) {
+      if (x1 < 0) x1 = 0;
+      if (y1 < 0) y1 = 0;
+      if (x2 > w) x2 = w;
+      if (y2 > h) y2 = h;
+      if (x2 > x1 && y2 > y1) {
+        box[0] = (i16)(x1 * 384 / w);
+        box[1] = (i16)(y1 * 256 / h);
+        box[2] = (i16)((x2 * 384 + w - 1) / w);
+        box[3] = (i16)((y2 * 256 + h - 1) / h);
+        valid = box[2] > box[0] && box[3] > box[1];
+      }
+    }
+    if (!valid) s->dg_roi_bad++;
+  }
+  if (wide != s->tarea_wide || valid != s->tarea_valid ||
+      box[0] != s->tarea_box[0] || box[1] != s->tarea_box[1] ||
+      box[2] != s->tarea_box[2] || box[3] != s->tarea_box[3]) {
+    s->tarea_wide = wide; s->tarea_valid = valid;
+    for (u32 i = 0; i < 4; i++) s->tarea_box[i] = box[i];
+    au_motion_reset(s);           /* 触发区变了: 重心历史不跨区 */
+    au_eff_clear(s);              /* 面积锁存也不跨区借 */
+  }
+}
 static int au_in_area(AuState *s, i32 cx, i32 cy) {
+  if (s->tarea_wide)              /* 宽 L: 框即区域; 框无效恒 0 */
+    return s->tarea_valid &&
+           cx >= s->tarea_box[0] && cx < s->tarea_box[2] &&
+           cy >= s->tarea_box[1] && cy < s->tarea_box[3];
   u32 a = s->set[AU_SET_AREA];
   if (!a) return 1;
   i32 mx = a == 1 ? 384 / 4 : 384 / 3;   /* 中央1/2 收1/4; 1/3 收1/3 */
@@ -580,6 +685,7 @@ static int au_in_area(AuState *s, i32 cx, i32 cy) {
  * 照样触发. 运动每 tick 先喂帧再判主体: 框瞬时丢失不许断
  * 差分历史 (Z7II 每帧两样都算). 运动关 = 零 acquire. */
 static int au_conditions(AuState *s, const AfHost *h, u32 now) {
+  au_area_snapshot(s);            /* 本 tick 触发区 (宽 L=L 框) 先定死 */
   int motion = s->set[AU_SET_MOTION] ? au_motion_poll(s, h, now) : 1;
   if (s->set[AU_SET_SUBJECT]) {
     i32 cx = -1, cy = -1;
@@ -604,6 +710,7 @@ void au_init(AuState *s, const AfHost *h) {
 static u32 au_tick_inner(AuState *s, const AfHost *h, u32 now,
                          u32 packed) {
   u32 mode = packed & 3u;
+  s->wide_on = !!(packed & AU_TICK_WIDEL);
   s->ticks++;
   if (!s->boot_seen) { s->boot_seen = 1; s->boot_ms = now; }
   if (mode == AU_MODE_OFF) {        /* 菜单拨 OFF / 胶水已清 */
@@ -648,6 +755,8 @@ static u32 au_tick_inner(AuState *s, const AfHost *h, u32 now,
     s->dg_maxbox = s->dg_maxeff = s->dg_cond = s->dg_focus = 0;
     s->dg_skip = s->dg_adm = 0;
     s->dg_gate[0] = s->dg_gate[1] = s->dg_gate[2] = s->dg_gate[3] = 0;
+    s->tarea_wide = s->tarea_valid = 0; s->dg_roi_bad = 0;
+    s->tarea_box[0] = s->tarea_box[1] = s->tarea_box[2] = s->tarea_box[3] = 0;
     if (mode == AU_MODE_AUTO && !s->set[AU_SET_SUBJECT] &&
         !s->set[AU_SET_MOTION]) {   /* Z7II: 都关拒绝开启 */
       s->phase = AU_PH_WAIT; au_disarm(s, h, now, AU_R_NOCOND, 1);

@@ -108,6 +108,8 @@ static char *af_puti(char *p, int v)
 static char *af_kv(char *p, const char *k, u32 v)
 { return af_putu(af_puts(p, k), v); }
 
+#include "af_wide.c.inc"        /* 宽 L: 适配器+开关+探针 (af_kv 后) */
+
 void af_worker_user(AfPkgState *s, const AfHost *h, u32 now_ms)
 {
   s->diag[2]++;
@@ -142,6 +144,7 @@ void af_worker_user(AfPkgState *s, const AfHost *h, u32 now_ms)
   /* 自动快门最后: 释放可阻塞数秒 (曝光等待), AF 的退出
    * 不许被它压住; 反过来上膛期 AF 已暂停, 这里没有新请求可抢. */
   au_worker(&s->au, h, now_ms);
+  af_wide_worker(s, now_ms);   /* 探针落盘最后, 不压释放 */
 }
 
 /* ================= 调度器: 骨架, 勿改语义 ================= */
@@ -150,8 +153,8 @@ void af_feature_init(AfPkgState *s, const AfHost *h, u32 switches)
 {
   u8 *p = (u8 *)s;
   for (u32 i = 0; i < sizeof(*s); i++) p[i] = 0;
-  (void)switches;             /* prev 留 0, 模块 tick 自初始化 */
   af_features_init_user(s, h);
+  af_wide_init(s, switches);  /* 开机 ON 不等第一 tick (prev 仍 0) */
 }
 
 static u32 merge(u32 a, u32 b)
@@ -186,7 +189,7 @@ u32 af_feature_tick(AfPkgState *s, const AfHost *h, u32 now_ms,
   u32 mode = (packed >> 8) & 3u;
   if (mode == 3) mode = 0;
   int armed = mode != 0 || s->au.phase != AU_PH_IDLE;
-  u32 eff = switches;
+  u32 eff = switches & ~AF_SW_WIDEL;  /* 宽 L 不进 eff/prev */
   if (armed) {
     eff &= AF_SW_COLOR;
     s->hud_hold_until = now_ms + 3100u;
@@ -208,7 +211,9 @@ u32 af_feature_tick(AfPkgState *s, const AfHost *h, u32 now_ms,
   /* 自动快门最后 tick: 上膛第一 tick 先收距离横幅/挂跟踪退出,
    * 再武装. 关且空闲时不读原厂内存. */
   next = merge(next, au_tick(&s->au, h, now_ms,
-                             mode));
+                             mode | (switches & AF_SW_WIDEL
+                                         ? AU_TICK_WIDEL : 0u)));
+  next = merge(next, af_wide_tick(s, now_ms, switches));
   s->diag[12] = s->au.mode | ((u32)s->au.phase << 8);
   s->diag[13] = s->au.total;
   return next;                /* 全关且已还原: 0, 胶水停链 */

@@ -87,6 +87,9 @@ typedef int i32;
 #define AU_MODE_AUTO 2u
 #define AU_WAKE 0x80000000u     /* tick 返回: 叫醒 worker */
 #define AU_DISARM 0x40000000u   /* tick 返回: 胶水清菜单模式字 */
+#define AU_TICK_WIDEL 0x100u    /* tick packed: 宽 L 侦测开关原值
+                                   (调度器单独传, 不进 eff/prev --
+                                   上膛暂停清 eff 不能误杀宽 L) */
 
 /* 设计参数 (未真机; 依据 B 报告 §4, 集中供首测后调) */
 #define AU_SETTLE_FREE_MS 500u  /* 上膛: 取景稳定满此久 (退菜单过渡) */
@@ -187,9 +190,10 @@ enum { AU_R_NONE=0, AU_R_USER, AU_R_MENU, AU_R_VIDEO, AU_R_SHUTTER,
        AU_R_NEED_AF=18,  /* 自动主体开着却是 MF */
        AU_R_AREA=19,     /* 自动主体开着却不是自动区域 */
        AU_R_DETECT=20, /* 自动主体开着却关了原厂检测 */
-       AU_R_BULB=21 }; /* 自动: B/Time (固定持有冒充不了, 明拒) */
+       AU_R_BULB=21, /* 自动: B/Time (固定持有冒充不了, 明拒) */
+       AU_R_WIDEL=22 }; /* 自动主体在宽 L 但宽 L 侦测开关关 */
 
-#define AU_LOG_VERSION 16u  /* = af_pkg.py CONFIG version, 构建断言 */
+#define AU_LOG_VERSION 19u  /* = af_pkg.py CONFIG version, 构建断言 */
 #define AU_LOG_MAX 131072u  /* AF.LOG 总上限 (旧 AUTO.LOG 同值): 满了
                                写一行 LOG TRUNCATED 后本机停记, 不删
                                旧的、不无限追加; 要新日志先删卡上旧文件 */
@@ -198,7 +202,7 @@ enum { AU_R_NONE=0, AU_R_USER, AU_R_MENU, AU_R_VIDEO, AU_R_SHUTTER,
                                 只组前/组后各一次) */
 #define AU_CFG_LOG_MAX 16u  /* 每轮上膛配置门变化最多记这么多行,
                                AF 重启抖动不许刷爆缓冲 */
-#define AU_LOG_BUF 890u   /* 1024->896 让差分格; ->890 让 lv 账 12B */
+#define AU_LOG_BUF 878u   /* 1024->896 让差分格; ->890 让 lv 账; ->878 让宽 L 目标区快照+新鲜度 24B */
 typedef struct {
   /* 前三字汇编回调桩按固定偏移写 (af_pkg.py af_cap_cb) */
   volatile u32 cb_flag, cb_ev, cb_r1;
@@ -253,6 +257,15 @@ typedef struct {
   u32 boot_ms;
   u8 boot_seen, boot_logged, log_stop, cfg_log_n;
   u32 afon_edge_ms;             /* v16 上次认下的 AF-ON 按下边沿 (去抖) */
+  /* v18 宽 L 目标区快照 (每 tick 判条件前刷, 见 af_auto.c.inc
+   * au_area_snapshot): 384x256 系 XYXY (右/下不含); wide=当前
+   * 区域 4, valid=L 框读到且合格. 宽 L 下菜单目标区域不生效,
+   * 框无效一律不触发. dg_roi_bad=宽 L 下快照失败 tick 数. */
+  i16 tarea_box[4];
+  u8 tarea_wide, tarea_valid, eng_seen, wide_on;
+  u32 dg_roi_bad;
+  u32 eng_cnt, eng_ms;          /* 引擎帧计数 S+0x3C 与上次变化时刻
+                                   (宽 L 主体新鲜度门, 见 au_box) */
   u8 log_cur; u32 log_len[2];
   char log[2][AU_LOG_BUF];
 } AuState;

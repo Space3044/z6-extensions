@@ -8,7 +8,7 @@ malloc'd + zeroed whole by menu_register
 
   8136/8140   nested subpage title/row (menu_host)
   8144        access-lamp flag word (lamp_host; 0 = stock)
-  8148..8159  spare zero
+  8148/8152   wide-af handler table ptr / enable magic (8156 spare zero)
   8160..8199  sound diag spare, 10 x u32 (below)
   8200..8271  sound state 72B (sound_host STATE_OFF)
   8272..9215  HUD host state 944B (hud_host.py Z7II arch

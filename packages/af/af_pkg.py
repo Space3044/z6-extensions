@@ -97,6 +97,9 @@ ROWS = [
     ("AF-C 对焦框绿色", "Green AF-C points", 0x1),
     ("AF-C 增强", "AF-C enhancement", 0x8),
     ("3D 跟踪", "3D tracking", 0x4),
+    # 宽 L 位 0x20: 0x10 是行编码模式位, 永久留空 (别顺手补齐);
+    # 英文正好 24 单元顶格, 一个字符不许再加.
+    ("宽区域AF(L)侦测", "Wide-area AF L detection", 0x20),
     ("陷阱对焦", "Trap focus", 0x31),
     ("自动拍摄", "Auto capture", 0x32),
 ]
@@ -189,8 +192,8 @@ ALL_ROWS = [(4, 100 * (i + 1), f"af_sw{i}_label_str", c)
     (6, 700, "af_nest_wait_label_str", 0x47),
     (6, 800, "af_nest_unfocused_label_str", 0x48),
 ]
-assert sorted(c for _, _, c in ROWS if c < 0x10) == [1, 2, 4, 8]
-assert len(ALL_ROWS) == 17
+assert sorted(c for _, _, c in ROWS if c < 0x30) == [1, 2, 4, 8, 0x20]
+assert len(ALL_ROWS) == 18
 # 四常开项默认全开 (用户 2026-12-18 定); 陷阱/自动默认关闭且
 # 开机恒关 (模式字不进配置, 任何旧/坏配置都开不出上膛).
 # 卡上已有旧 AF.CFG 则照旧配置读, 删掉才全开.--defaults 隔离包.
@@ -208,7 +211,7 @@ DCACHE_CLEAN = 0x101EBD3C
 SUB_GROUP = 4               # 子页组: SOUND=0 GRID=1/2 PIXEL=3 AF=4
                             # (loader 扩 8 组时划定, manifest 断言见 main)
 MARKER = 0x4146504B         # 'AFPK' 字面量标记
-C_STATE_OFF = 0x2FC
+C_STATE_OFF = 0x31C   # 18 行描述符 +0x20 (模式 0x308/退菜单 0x30c/设置 0x310)
 _hdr = (HERE / "af_features.h").read_text()   # 状态账单一来源
 AU_OFF = int(re.search(r"#define AF_AU_OFF (\d+)u", _hdr).group(1))
 C_STATE_BYTES = int(re.search(
@@ -221,13 +224,13 @@ CHOICE_FIELD_OFF = CHOICE_OFF + 32           # 当前列表字段
 CHOICE_LANG_OFF = CHOICE_OFF + 36            # 0 简体 1 英文
 STATE_SIZE = CHOICE_OFF + 40
 assert STATE_SIZE <= 4091, STATE_SIZE   # INIT adr.w state imm12
-# 包状态 (十七行, 描述符区原预留正好用满): +0x40 主描述符
+# 包状态 (十八行): +0x40 主描述符
 # +0x60 register_sub 返回码 +0xa8 宿主表 (32B, +28 设置指针)
-# +0xc8 描述符 (预留 17x32) +0x2e8 模式 +0x2ec 退菜单待办 +0x2f0 设置字节[9]
-# +0x2fc C 状态, 其后 choice 描述符/字段/语种 (CHOICE_*_OFF).
+# +0xc8 描述符 (18x32; 返回码第 18 个 +0xa4 用满, 再加行撞宿主表) +0x308 模式 +0x30c 退菜单待办 +0x310 设置字节[9]
+# +0x31c C 状态, 其后 choice 描述符/字段/语种 (CHOICE_*_OFF).
 
 CONFIG = dict(
-    file="AF.PATCH", version=16,
+    file="AF.PATCH", version=19,
     pkg=0x41463031, name="AF",      # 'AF01', 与现行 pkg_id 无撞
     order_key=350,                  # 方案 B: 像素变化 150 之后, 遥控快门 360 前
     summary_prio=0, summary=False,
@@ -240,7 +243,7 @@ CONFIG = dict(
 assert int(re.search(r"#define AU_LOG_VERSION (\d+)u",
                      (HERE / "af_auto.h").read_text()).group(1)) \
     == CONFIG["version"]
-LABEL_TABLES = 16                   # 主行 + 六父行 + 九子页 {zh,en} 表
+LABEL_TABLES = 17                   # 主行 + 七父行 + 九子页 {zh,en} 表 (宽 L +1)
                                     # (断言承重: 数据巧合不许被静默重定位)
 
 
@@ -252,6 +255,14 @@ def build_blob(man):
     lv_defs = [f"-DAU_LV_{k.upper()}_ADDR={int(lv[k], 16) | 1:#x}u"
                for k in ("acquire", "release", "frame", "frame_done",
                          "stats", "version")]
+    wide = man.get("wide_af")
+    assert wide and wide.get("version") == 1, \
+        "manifest 无 wide_af v1 (旧批): 宽 L 必须配新宿主固件"
+    lv_defs.append(f"-DAF_WIDE_SET_ADDR={int(wide['set'], 16) | 1:#x}u")
+    if os.environ.get("Z6_AF_WIDEL_PROBE") == "1":
+        lv_defs.append("-DAF_WIDEL_PROBE")
+        print("AF: WIDEL PROBE build (test only, writes "
+              "Z6\\WIDEL.LOG; not a release package)")
     with tempfile.TemporaryDirectory(prefix="afpkg-") as td:
         td = pathlib.Path(td)
         ld = td / "blob.ld"
@@ -405,7 +416,7 @@ value_fn:
     push.w {{r4, lr}}
     mov r4, r0
     ldr r0, [r4, #0xc]
-    ldr r1, [r4, #0x2e8]
+    ldr r1, [r4, #0x308]
     orrs r0, r0, r1
     cmp r0, #0
     beq.w af_val_count
@@ -414,7 +425,7 @@ af_val_count:
     @ 闲时空白 (NULL, 宿主写空白槽): 无单一主状态, 计数必误导
     @ (见文件头). 上膛整格 TRAP/AUTO (进菜单多半已解除, 主要
     @ 是 SETTLE 窗口/诊断; 取景靠 HUD 提示).
-    ldr r0, [r4, #0x2e8]
+    ldr r0, [r4, #0x308]
     cmp r0, #1
     blo.w af_val_blank
     cmp r0, #2
@@ -473,7 +484,7 @@ af_sw_low:
     b.w af_sw_on
 af_sw_mode:
     and.w r2, r2, #3
-    ldr r0, [r0, #0x2e8]
+    ldr r0, [r0, #0x308]
     cmp r0, r2
     bne.w af_sw_off
 af_sw_on:
@@ -484,9 +495,24 @@ af_sw_off:
     bx lr
 af_sw_field:
     and.w r2, r2, #15
+    @ 目标区域 (字段 5) 在宽区域 L 下不生效 (L 框即触发区,
+    @ v18): 值槽直接显示 AF-L, 不显示 FULL/1/2/1/3 骗人.
+    @ 值槽 80px 最多 4 字符, AF(L) 五字符装不下. 区域读 AF
+    @ 消息 +0x44 (自动拍摄门同一来源, 只读字节, 值函数仍纯
+    @ 显示零 I/O); 点进去改档照常存, 切回自动区域即生效.
+    cmp r2, #5
+    bne.w af_sw_fnorm
+    movw r1, #0x7430
+    movt r1, #0xc1f9
+    ldrb r1, [r1]
+    cmp r1, #4
+    bne.w af_sw_fnorm
+    adr.w r0, af_afl_str
+    bx lr
+af_sw_fnorm:
     adr.w r1, af_field_tab
     add.w r1, r1, r2, lsl #2
-    add.w r0, r0, #0x2f0
+    add.w r0, r0, #0x310
     ldrb r0, [r0, r2]
     ldrb r3, [r1]
     cmp r0, r3
@@ -518,11 +544,11 @@ af_switch_action:
     bne.w af_act_mode
     ldr r0, [r4, #0xc]
     eor.w r0, r0, r5
-    and.w r0, r0, #15
+    and.w r0, r0, #0x2f
     str r0, [r4, #0xc]
     bl af_config_write
     ldr r0, [r4, #0xc]
-    ldr r1, [r4, #0x2e8]
+    ldr r1, [r4, #0x308]
     orrs r0, r0, r1
     cmp r0, #0
     beq.w af_sw_chain
@@ -532,19 +558,19 @@ af_sw_chain:
     b.w af_act_done
 af_act_mode:
     and.w r5, r5, #3
-    ldr r0, [r4, #0x2e8]
+    ldr r0, [r4, #0x308]
     cmp r0, r5
     beq.w af_act_off
-    str r5, [r4, #0x2e8]
+    str r5, [r4, #0x308]
     movs r0, #1
-    str r0, [r4, #0x2ec]
+    str r0, [r4, #0x30c]
     bl af_ensure_worker
     bl af_timer_ensure
     b.w af_act_done
 af_act_off:
     movs r0, #0
-    str r0, [r4, #0x2e8]
-    str r0, [r4, #0x2ec]
+    str r0, [r4, #0x308]
+    str r0, [r4, #0x30c]
     bl af_timer_ensure
     b.w af_act_done
 af_act_field:
@@ -624,11 +650,11 @@ af_boot:
     adr.w r0, af_cap_cb
     adds r0, #1
     str r0, [r5, #24]
-    add.w r0, r4, #0x2f0
+    add.w r0, r4, #0x310
     str r0, [r5, #28]
     movs r0, #0
-    str r0, [r4, #0x2e8]
-    str r0, [r4, #0x2ec]
+    str r0, [r4, #0x308]
+    str r0, [r4, #0x30c]
     add.w r0, r4, #{C_STATE_OFF:#x}
     add.w r1, r4, #0xa8
     ldr r2, [r4, #0xc]
@@ -679,11 +705,11 @@ af_timer_cb:
     ldr r0, [r4, #0x1c]
     adds r0, #1
     str r0, [r4, #0x1c]
-    ldr r0, [r4, #0x2ec]
+    ldr r0, [r4, #0x30c]
     cmp r0, #0
     beq.w af_cb_noexit
     movs r0, #0
-    str r0, [r4, #0x2ec]
+    str r0, [r4, #0x30c]
     movs r0, #0
 {call('r3', 0x102752E0)}    movw r0, #0xecc4
     movt r0, #0xc182
@@ -696,8 +722,8 @@ af_timer_cb:
     add.w r1, r4, #0xa8
     mov r2, r5
     ldr r3, [r4, #0xc]
-    and.w r3, r3, #15
-    ldr r6, [r4, #0x2e8]
+    and.w r3, r3, #0x2f
+    ldr r6, [r4, #0x308]
     orr.w r3, r3, r6, lsl #8
     bl c_af_feature_tick
     mov r5, r0
@@ -705,7 +731,7 @@ af_timer_cb:
     beq.w af_cb_nodis
     bic.w r5, r5, #0x40000000
     movs r0, #0
-    str r0, [r4, #0x2e8]
+    str r0, [r4, #0x308]
     lsl r0, r5, #2
     cmp r0, #0
     bne.w af_cb_nodis
@@ -719,8 +745,8 @@ af_cb_nowake:
     cmp r5, #0
     bne.w af_cb_clamp
     ldr r0, [r4, #0xc]
-    and.w r0, r0, #15
-    ldr r1, [r4, #0x2e8]
+    and.w r0, r0, #0x2f
+    ldr r1, [r4, #0x308]
     orrs r0, r0, r1
     cmp r0, #0
     beq.w af_cb_done
@@ -789,7 +815,7 @@ af_config_read:
     push.w {{r5, r6, r7, lr}}
     sub sp, #48
     adr.w r1, af_field_tab
-    add.w r2, r4, #0x2f0
+    add.w r2, r4, #0x310
     movs r0, #0
 af_cfg_dflt:
     ldrb r3, [r1, #2]
@@ -843,7 +869,7 @@ af_cfg_dflt:
     movs r7, #0
 af_cfg_fok:
     lsl r7, r7, #1
-    add.w r2, r4, #0x2f0
+    add.w r2, r4, #0x310
     strb r7, [r2, #1]
     ldrb r0, [sp, #7]
     cmp r0, #1
@@ -871,8 +897,16 @@ af_cfg_v2:
     orrs r1, r1, r2
     cmp r0, r1
     bne.w af_cfg_default
+    @ byte15 宽 L (1=ON 其余 OFF): 只在 v2 长度+CRC 过后看
+    @ (v1 12B 的栈 +15 是垃圾, 顺序承重); 旧包不看 byte15,
+    @ 回退只丢宽 L 开关. 不升版不进 byte4 (bit5 会让旧包整份退默认)
+    ldrb r0, [sp, #15]
+    cmp r0, #1
+    bne.w af_cfg_nw
+    orr.w r6, r6, #0x20
+af_cfg_nw:
     adr.w r1, af_field_tab
-    add.w r2, r4, #0x2f0
+    add.w r2, r4, #0x310
     movs r7, #0
 af_cfg_loop:
     add.w r0, sp, #6
@@ -915,7 +949,13 @@ af_config_write:
     strb r0, [sp, #4]
     movs r0, #2
     strb r0, [sp, #5]
-    add.w r1, r4, #0x2f0
+    ldr r0, [r4, #0xc]
+    tst.w r0, #0x20
+    beq.w af_cfgw_nw
+    movs r0, #1
+    strb r0, [sp, #15]
+af_cfgw_nw:
+    add.w r1, r4, #0x310
     movs r6, #0
 af_cfgw_loop:
     ldrb r0, [r1, r6]
@@ -1102,6 +1142,8 @@ af_on_str:
     .byte {", ".join(str(b) for b in b"ON" + bytes(2))}
 af_off_str:
     .byte {", ".join(str(b) for b in b"OFF" + bytes(1))}
+af_afl_str:
+    .byte {", ".join(str(b) for b in b"AF-L" + bytes(4))}
 af_cfg_path:
     .byte {", ".join(str(b) for b in cfg_path)}
 {sw_labels}af_ch_count_fn:
@@ -1125,7 +1167,7 @@ af_ch_current_fn:
     ldr r1, [r0, #{CHOICE_FIELD_OFF:#x}]
     adr.w r2, af_field_tab
     add.w r2, r2, r1, lsl #2
-    add.w r0, r0, #0x2f0
+    add.w r0, r0, #0x310
     ldrb r0, [r0, r1]
     ldrb r3, [r2]
     cmp r0, r3
@@ -1145,7 +1187,7 @@ af_ch_label_fn:
     blo.w af_ch_lab_idx
     movs r1, #0
 af_ch_lab_idx:
-    add.w r12, r0, #0x2f0
+    add.w r12, r0, #0x310
     ldrb r12, [r12, r2]
     ldrb r2, [r3]
     cmp r12, r2
@@ -1184,7 +1226,7 @@ af_ch_set_fn:
     ldrb r3, [r3]
     cmp r1, r3
     bhs.w af_ch_set_done
-    add.w r0, r4, #0x2f0
+    add.w r0, r4, #0x310
     strb r1, [r0, r2]
     bl af_config_write
 af_ch_set_done:
@@ -1274,7 +1316,8 @@ af_choice_labels:
         ("请关闭包围曝光", "Turn off bracketing"),
         ("请开启主体检测或运动", "Enable subject or motion"),
         ("主体检测需要自动对焦", "Subject detection needs AF"),
-        ("请用自动区域AF", "Set auto-area AF"),
+        ("请用自动区域或宽区域AF(L)", "Set auto-area or wide L AF"),
+        ("请开启宽区域AF(L)侦测", "Turn on wide-area AF L detection"),
         ("请开启人脸人眼检测", "Turn on face/eye detection"),
         ("自动拍摄不支持B门", "Auto capture: no Bulb/Time"),
         ("无限远", "Infinity"),       # 距离 HUD (af_colour_distance)

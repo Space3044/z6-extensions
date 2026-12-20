@@ -261,6 +261,7 @@ import sound_host  # noqa: E402
 import sound_trig_host  # noqa: E402
 import tab_icon_host  # noqa: E402
 import toplcd_host  # noqa: E402
+import wide_af_host  # noqa: E402
 
 # Set by main() from --stock-eg/$Z6_STOCK_EG and
 # --out-dir/$Z6_BUILD_DIR (z6_paths.py); no firmware bundled.
@@ -516,7 +517,7 @@ EDIT_FORBIDDEN_RANGES = [
     # reclimit; no package edits anywhere in the span.
     # F cave HUD host (2026-12-16) merged by extending the
     # span start to the F gap (same table slot).
-    (hud_host.F_CAVE_BASE, 0x11545370 + 24 * 4),
+    (0x1115B632, 0x11545370 + 24 * 4),  # start lowered 2026-12-20: H cave (wide-af) + the D cave, which the F start had left outside
     # focal hook + both focal-rt arm hooks merged (table cap;
     # grid hooks below needed the slots, 2026-12-14)
     # span extended down to the HUD traverse hook 0x102973be
@@ -524,8 +525,8 @@ EDIT_FORBIDDEN_RANGES = [
     (hud_host.TRAVERSE_HOOK, 0x1041E734),  # hud hooks + display + focal (merged)
     (SLOW_APEX_RAT_HOOK, SLOW_APEX_US_HOOK + 4),  # apex rat+us merged
     (SLOW_CAP_CACHE_HOOK, SLOW_CAP_HOOK + 4),  # capability enum
-    (0x1042AB3A, toplcd_host.CONSUMER_HOOK + 4),  # dial+consumer merged
-    (0x1007420C, 0x10074210),
+    (0x1042AB3A, 0x104394EA),  # dial+consumer+wide-af outline merged
+    (0x10073B82, 0x10074210),  # wide-af CV submit pair + preset
     (0x102127DC, 0x102AE2FE),  # power cb + video-diag + EXIF merged
     (0x103314F2, 0x1037B3C0),  # PTP + display + pair lit (merged)
     (0x12013FFE, 0x12014000),
@@ -543,10 +544,10 @@ EDIT_FORBIDDEN_RANGES = [
     # span extended to the access-lamp light-on hook
     # (2026-12-19; packages never edit LightComponent code
     # between the input setter and it either)
-    (0x10170D38, lamp_host.HOOK + 4),
+    (0x1016A3B6, lamp_host.HOOK + 4),  # wide-af AF select/jobs/publish + sender..lamp
     (toplcd_host.SAFETY_HOOK, toplcd_host.SAFETY2_HOOK + 4),  # safety 15+16
     # derivation clamp hook merged into getter span
-    (0x100CF9A8, 0x1012A878),  # codec power seq + clamp/getter merged
+    (0x100B9162, 0x1012A878),  # wide-af CV window/state + codec/clamp/getter merged
     # Tab chip icon: strip+build+refresh literals merged (table
     # cap 22), image_lookup hook.  B cave range above already
     # covers the icon block itself.
@@ -3171,6 +3172,7 @@ def main(argv=None):
     symbols["lv_hook"] = lv_host.HOOK
     symbols["lamp_set"] = lamp_host.SET
     symbols["lamp_wrap"] = lamp_host.WRAP
+    symbols["wide_af_set"] = wide_af_host.SET
     # Input host (2026-12-16, input_host.py): static setter
     # hook + handler arbitration (JOY slot 0, PIXEL slot 1).
     input_code, input_publish = input_host.assemble(ks)
@@ -4107,6 +4109,60 @@ bc2_done:
          "blink passed by LR)"),
     ]
 
+    # Wide-area AF (L) host (2026-12-20, wide_af_host.py):
+    # twelve mid-function contact points, one dispatch core,
+    # one setter; detection logic in the registering package.
+    # Photo only: the video window-size site stays stock bytes
+    # (asserted) and the core gates on the photo/video byte.
+    # H cave: stock-zero language-text padding gap between D
+    # and F (same Japanese text tail, same 2,298B, descriptor
+    # words at gap start and gap end-4 in the same arrays as
+    # D-G).  The other two aligned words pointing in are PNG
+    # IDAT coincidences (0x111cb1c0 lands inside the body, as
+    # in the G cave).  Asserted exact.  Resident gains the
+    # whole gap plus the twelve hook windows; the C-cave
+    # veneers are inside the C cave already.
+    _h_lo, _h_hi = wide_af_host.H_CAVE_BASE, wide_af_host.H_CAVE_END
+    assert not any(stock[_h_lo - EG_BASE:_h_hi - EG_BASE]), \
+        "H cave gap not stock-zero"
+    assert [(EG_BASE + 4 * i, w)
+            for i, w in enumerate(_words)
+            if _h_lo <= w < _h_hi] == \
+        [(0x10AC0598, 0x111CB1C0), (0x10B14694, 0x111CB0D9),
+         (0x112C2A7C, _h_hi - 4), (0x112C2B98, _h_lo)], \
+        "aligned stock pointers into H cave gap"
+    assert bytes(stock[wide_af_host.VIDEO_SITE - EG_BASE:
+                       wide_af_host.VIDEO_SITE - EG_BASE + 4]) \
+        == wide_af_host.VIDEO_OLD, "video window site stock bytes"
+    wide_code, wide_stubs = wide_af_host.assemble(ks)
+    wide_veneer_code, wide_veneer_addrs = \
+        wide_af_host.veneers(ks, wide_stubs)
+    wide_hook_codes = wide_af_host.hook_patches(
+        ks, wide_stubs, wide_veneer_addrs)
+    print(f"wide-af host: {wide_af_host.BASE:#x}.."
+          f"{wide_af_host.BASE + len(wide_code):#x} "
+          f"({len(wide_code)}B, H cave, "
+          f"{wide_af_host.END - wide_af_host.BASE - len(wide_code)}B "
+          f"free) set {wide_af_host.SET:#x} veneers "
+          f"{wide_af_host.VENEER:#x}+{len(wide_veneer_code)}")
+    static_patches += [
+        (wide_af_host.BASE, bytes(len(wide_code)), wide_code,
+         "wide-area AF (L) host dispatch core + setter + "
+         "twelve stubs with stock replays (H cave language-"
+         "text padding gap; photo only, stock without a "
+         "consumer)"),
+        (wide_af_host.VENEER, bytes(len(wide_veneer_code)),
+         wide_veneer_code,
+         "wide-area AF (L) CV literal veneers (C cave "
+         "fragment; H cave is past b.w range of the CV sites)"),
+    ] + [
+        (site, wide_af_host.HOOK_OLD[site], wide_hook_codes[site],
+         f"wide-area AF (L) {name} hook -> H-cave stub "
+         f"(adapter tail jump or stock replay; video, no "
+         f"package and switched off are stock)")
+        for name, site, _w, _h, _sh in wide_af_host.SITES
+    ]
+
     # Input host (2026-12-16): publish/arbitration code in the
     # A-cave gap below collect, setter hook static (was JOY
     # EDITS).  Table tail EG bytes stay zero (alias RAM).
@@ -4448,6 +4504,7 @@ bc2_done:
     ecave = bytes(img[_e_lo - EG_BASE:_e_hi - EG_BASE])
     fcave = bytes(img[_f_lo - EG_BASE:_f_hi - EG_BASE])
     gcave = bytes(img[_g_lo - EG_BASE:_g_hi - EG_BASE])
+    hcave = bytes(img[_h_lo - EG_BASE:_h_hi - EG_BASE])
     # + input setter + HUD commit/traverse hook bytes
     # (outside the caves): any hook/publish change repacks
     # every package.
@@ -4455,7 +4512,9 @@ bc2_done:
         bytes(cave) + hook_code + bcave + ccave + dcave
         + ecave + fcave + gcave + input_hook_code
         + b"".join(patch[2] for patch in hud_hook_patches)
-        + lamp_hook_code + grid_xmp_hook_code
+        + lamp_hook_code + grid_xmp_hook_code + hcave
+        + b"".join(wide_hook_codes[site]
+                   for _n, site, _w, _h, _s in wide_af_host.SITES)
     ) & 0xFFFFFFFF
     img[RESIDENT_WORD - EG_BASE:RESIDENT_WORD - EG_BASE + 4] = \
         struct.pack("<I", resident)
@@ -5000,6 +5059,33 @@ bc2_done:
                         "AF-assist entries stock; no timer; "
                         "boot lights as stock until the loader "
                         "has scanned the card",
+        },
+        "wide_af": {
+            "base": hex(wide_af_host.BASE),
+            "bytes": len(wide_code),
+            "set": hex(wide_af_host.SET),
+            "version": 1,
+            "h_cave_base": hex(wide_af_host.H_CAVE_BASE),
+            "h_cave_end": hex(wide_af_host.H_CAVE_END),
+            "veneer": hex(wide_af_host.VENEER),
+            "state_off": wide_af_host.STATE_OFF,
+            "on_magic": hex(wide_af_host.ON_MAGIC),
+            "stubs": {n: hex(a) for n, a in wide_stubs.items()},
+            "hooks": {n: hex(a) for n, a, _w, _h, _s
+                      in wide_af_host.SITES},
+            "table_off": dict(wide_af_host.TABLE_OFF),
+            "contract": "wide_af_set(table, on) -> 0 OK / 3 no "
+                        "menu block; table = 12 adapter words "
+                        "(address|1, 0 = stock) in table_off "
+                        "order; adapters never return, enter "
+                        "with r0-r11/lr/sp as at the stock site "
+                        "(r12 = adapter, flags undefined) and "
+                        "resume absolutely; photo only (core "
+                        "gates 0xc24cc980, video site unhooked); "
+                        "no package/off/bad magic/video = stock "
+                        "replay, preview/frame always supply "
+                        "the build stack argument (NULL when "
+                        "stock); no timer, no lock",
         },
         "video_diag": {
             "removed": "2026-12-15 user dropped 60-min video; "
