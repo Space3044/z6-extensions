@@ -21,7 +21,8 @@ export Z6_BUILD_DIR="$BUILD" Z6_PACKAGE_TEST_DIR="$PKGS"
 RESIDENT=$("$PY" -c 'import json,sys; print(hex(json.load(open(sys.argv[1]))["resident_id"]))' "$BUILD/loader-manifest.json")
 "$PY" ../build_packages.py --loader-manifest "$BUILD/loader-manifest.json" \
     --resident "$RESIDENT" --out-dir "$PKGS" --badcrc >/dev/null
-for t in test_grid_unicorn test_sound_unicorn test_toplcd_unicorn \
+for t in test_grid_unicorn test_sound_unicorn \
+         test_sound_interval_unicorn test_toplcd_unicorn \
          test_multi_unicorn test_hud_v2_unicorn test_af_unicorn \
          test_af_menu_integration test_remote_unicorn \
          test_lamp_unicorn test_pixel_unicorn; do

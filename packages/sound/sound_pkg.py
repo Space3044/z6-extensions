@@ -52,10 +52,59 @@ trigger itself is firmware-side (a passive tap on the stock
 callback common to all three exposure routes), so fast and long
 exposures both sound, with no added delay or retry.
 
+Interval timer (v9): the firmware trigger deliberately checks
+no silent/electronic/mechanical gate and no shooting source,
+and the switch lives in the extensions menu, which cannot be
+opened while the stock interval timer runs, so a long interval
+series would sound on every shot with no way to mute it short
+of ending the series.  A second package task (``Z6SNDIV``,
+created at INIT whether sound is on or off, signalled once
+from the first finalize ``value_fn`` so nothing runs inside
+INIT or races the remaining package loads) mutes the custom
+shutter sound for the duration of a stock interval series.
+While the package switch is on it sleep-polls the stock
+interval state every 500 ms and, while a series is running or
+paused, clears the sound host's enabled bit (the PIXEL
+suppress shape: staged PCM untouched, retained/queued play
+dropped); when the series ends it restores the bit.  An
+immediate start fires its first shot after a fixed 3 s stock
+delay, so the 500 ms poll sees the series about 2.5 s or more
+before that shot; even a poll delayed a full off-state sleep
+(see below) lands well inside the 3 s.  While the package
+switch is off the task reads nothing but the switch itself,
+once a second: no interval state, no host lookup, and any
+mute claim it was holding is voided on the spot, never
+restored -- switching off hands the host to the menu's own
+stop, and switching back on re-stages through the menu, after
+which the next poll judges the interval state afresh.  The
+stock state is read, never called and never written: the one
+struct ``0xC2376340`` (C 3.80), normalised exactly as the
+stock getter at ``0x101FD124`` does (byte +5, plus the first
+word -- 0 idle, 1/2 running, 3 paused only while the first
+word is zero, a nonzero first word turning 0 or 3 into 1; the
+boolean twin is ``0x101FEEF6``).  Values above 3 are not a
+series and never mute (fail to stock behaviour).  Ownership,
+so PIXEL needs no change: this task claims the mute only when
+a poll actually finds the host enabled and clears it, it
+re-clears on any later poll that finds it enabled again, and
+it restores only its own claim, only while the package switch
+is still on and a sound is still loaded (a disable or a failed
+load clears the loaded selection, so a claim left over from
+before one can never re-enable a stopped host).  PIXEL armed
+first therefore leaves nothing to claim until PIXEL restores
+mid-series, which the next poll clears and claims; this task
+first leaves PIXEL "already disabled", and a series ending
+inside PIXEL's arm window restores a bit PIXEL's series entry
+clears and re-snapshots itself.  A sound already playing is
+not cut, and a shot fired within one poll of the state
+changing can still sound -- both are stated limits, not
+hidden.  The task writes no card file and holds no buffer.
+
 Example recordings and their licences: see ATTRIBUTION.md and
 make_shutter_wavs.py in this directory.  This is an independent
 rewrite; no third-party sound implementation is used.
 """
+import struct
 import sys
 from pathlib import Path
 
@@ -70,11 +119,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]
 from meta_section import PKG_SOUN  # noqa: E402
 
 CONFIG = dict(
-    file="SOUND.PATCH", version=7,
+    file="SOUND.PATCH", version=9,
     pkg=PKG_SOUN, name="SOUND", order_key=400, summary_prio=0,
     flags=3, summary=False,  # no summary_fn: row shows selection
     label=("快门声", "Shutter sound"),
-    magic_ok=0x5A365537,    # 'Z6U7'
+    magic_ok=0x5A365539,    # 'Z6U9'
     magic_full=0x5A365546,  # 'Z6UF'
     magic_bad=0x5A365542)   # 'Z6UB'
 LABELS = {
@@ -82,7 +131,7 @@ LABELS = {
     "choose": ("声音选择", "Sound selection"),
     "vol": ("音量", "Volume"),
 }
-STATE_SIZE = 336
+STATE_SIZE = 348
 LABEL_TABLES = 4
 
 # Stock heap / task API, C 3.80 (loader w_free / w_delay and the
@@ -96,6 +145,20 @@ TASK_CREATE, TASK_ENTRY = 0x10170BF6, 0x10170CEC
 TASK_START, TASK_SIGNAL = 0x10170D32, 0x10170D38
 TASK_DELETE, TASK_EVENT_DELETE = 0x10036048, 0x10052F20
 DCACHE_CLEAN = 0x101EBD3C
+
+# Stock interval timer, C 3.80 (read-only, the one struct; see
+# the module docstring for the getter and the normalisation).
+IV_STRUCT = 0xC2376340
+IV_POLL_MS = 500         # switch on: interval poll cadence
+IV_OFF_MS = 1000         # switch off: re-read the switch only
+# Sound-host state location, mirroring sound_host au_block /
+# au_state_get exactly (the same interlock PIXEL already uses;
+# the host API has a state query but no enabled-bit setter).
+IV_OWN_PAGE = 0xC18335A4
+IV_HOST_MAGIC = 0x5A364853
+IV_STATE_MAGIC = 0x5A364155
+IV_STATE_OFF = 8200
+MARKER = 0x534E4449      # 'SNDI', state literal relocation marker
 
 
 def _sound_fns(man):
@@ -117,7 +180,9 @@ def _sound_fns(man):
     +0x88 frames_out, +0x8c peak, +0x90 gain_q16, +0x94 step_q16,
     +0x9c fd, +0xa0 frac, +0xa8 stride,
     +0xac bytes/sample; choice descs +0x110/+0x130
-    (state size 336).  Err: 1 open, 2 read, 3 riff, 4 fmt,
+    Interval task +0x150 client, +0x154 signalled once,
+    +0x158 mute claim (state size 348).  Err: 1 open, 2 read,
+    3 riff, 4 fmt,
     5 rate/bits, 6 data, 7 malloc, 8 stage, 10 silent.
     """
     snd = man["sound"]
@@ -179,6 +244,7 @@ snd_code_start:
 value_fn:
     push.w {{r4, lr}}
     mov r4, r0
+    bl iv_start_once
     ldr r0, [r4, #0xc]
     cmp r0, #0
     beq.w val_str
@@ -656,12 +722,20 @@ snd_boot:
     str r0, [r4, #0x30]
     ldr r0, [r4, #0xc]
     cmp r0, #0
-    beq.w boot_done
+    beq.w boot_interval
     @ Enabled: create the load task only.  Nothing is signalled
     @ here, so no card read or decode runs inside INIT or races
     @ the remaining package loads; value_fn at menu finalize
-    @ dispatches it.  OFF creates no task at all.
+    @ dispatches it.  OFF creates no load task.
     bl snd_ensure_worker
+boot_interval:
+    @ Interval poll task last, on or off (sound can be switched
+    @ on later), so the boot sequence above is untouched;
+    @ created only, signalled from the first value_fn.
+    @ Creation failure leaves the client 0 and the package
+    @ as before this feature: no interval mute, the rest
+    @ unchanged.
+    bl iv_ensure_worker
 boot_done:
     pop.w {{pc}}
 snd_lock:
@@ -1701,6 +1775,266 @@ dec_err:
     str r0, [r4, #0x18]
     movs r0, #0
     pop.w {{r5, r6, r7, r8, r9, r10, r11, pc}}
+    @ ---- interval timer mute (module docstring) ----
+    @ Code lives at the tail end: every adr.w target
+    @ here is local, and the package state comes through a
+    @ relocated literal, so growing this block can never push
+    @ an older adr.w out of its 4095 B range.
+iv_start_once:
+    @ First value_fn (menu finalize) signals the poll task once.
+    @ No client (creation failed) = no interval mute, no retry
+    @ loop in a menu callback.  Preserves r4.
+    push.w {{lr}}
+    ldr r0, [r4, #0x154]
+    cmp r0, #0
+    bne.w iv_start_done
+    movs r0, #1
+    str r0, [r4, #0x154]
+    ldr r0, [r4, #0x150]
+    cmp r0, #0
+    beq.w iv_start_done
+    movs r1, #1
+{call('r3', TASK_SIGNAL)}iv_start_done:
+    pop.w {{pc}}
+iv_read_state:
+    @ -> r0 normalised stock interval state, exactly the stock
+    @ getter 0x101FD124: byte +5, with a nonzero first word
+    @ turning 0 or 3 into 1 (3 is paused only while the first
+    @ word is zero); 1, 2 and values above 3 pass through.
+    @ Read-only, the one struct; preserves r4.
+{mov32('r2', IV_STRUCT)}    ldrb r0, [r2, #5]
+    ldr r1, [r2]
+    cmp r0, #0
+    beq.w iv_norm_word
+    cmp r0, #3
+    bne.w iv_norm_done
+iv_norm_word:
+    cmp r1, #0
+    beq.w iv_norm_done
+    movs r0, #1
+iv_norm_done:
+    bx lr
+iv_snd_check:
+    @ r0 candidate block -> r0 block or 0; clobbers r1, r2
+    lsrs r1, r0, #28
+    cmp r1, #0xc
+    bne.w iv_snd_bad
+    ldr r1, [r0]
+{mov32('r2', IV_HOST_MAGIC)}    cmp r1, r2
+    beq.w iv_snd_ok
+iv_snd_bad:
+    movs r0, #0
+iv_snd_ok:
+    bx lr
+iv_host_state:
+    @ -> r0 sound host state or 0 (sound_host au_block +
+    @ au_state_get, both magics checked; looked up fresh every
+    @ poll, never cached).  Preserves r4.
+    push.w {{r5, lr}}
+{mov32('r5', IV_OWN_PAGE)}    ldr r0, [r5, #0x28]
+    subw r0, r0, #0x9c0
+    bl iv_snd_check
+    cmp r0, #0
+    bne.w iv_have_block
+    ldr r0, [r5, #0x24]
+    bl iv_snd_check
+    cmp r0, #0
+    beq.w iv_host_done
+iv_have_block:
+    movw r1, #{IV_STATE_OFF}
+    adds r0, r0, r1
+    ldr r1, [r0]
+{mov32('r2', IV_STATE_MAGIC)}    cmp r1, r2
+    bne.w iv_host_bad
+    ldr r1, [r0, #68]
+    cmp r1, r2
+    beq.w iv_host_done
+iv_host_bad:
+    movs r0, #0
+iv_host_done:
+    pop.w {{r5, pc}}
+iv_apply:
+    @ r0 = normalised interval state; one poll's mute decision.
+    @ Writes the host flags byte only on a real transition of
+    @ its enabled bit, so a running series is not poked twice
+    @ a second and the exposure state machine's own latches
+    @ stay its own.  A host state that cannot be found is left
+    @ entirely alone, claim included.  Preserves r4.
+    push.w {{r5, r6, r7, lr}}
+    mov r7, r0
+    bl iv_host_state
+    cmp r0, #0
+    beq.w iv_apply_done
+    mov r5, r0
+    ldrb r6, [r5, #16]
+    cmp r7, #1
+    blo.w iv_not_active
+    cmp r7, #3
+    bhi.w iv_not_active
+    @ Running or paused.  Already off is somebody else's mute
+    @ (PIXEL): no claim, no write.  If that mute lifts
+    @ mid-series a later poll finds the bit on, clears it and
+    @ claims it then.
+    tst.w r6, #1
+    beq.w iv_apply_done
+    @ PIXEL's clear: enabled, retained and callback-start, plus
+    @ any queued play.  A sound already playing is not cut.
+    bic.w r6, r6, #0x13
+    strb r6, [r5, #16]
+iv_clear_pend:
+    ldrex r0, [r5, #44]
+    bic.w r0, r0, #1
+    strex r1, r0, [r5, #44]
+    cmp r1, #0
+    bne.w iv_clear_pend
+    dmb sy
+    movs r0, #1
+    str r0, [r4, #0x158]
+    b.w iv_apply_done
+iv_not_active:
+    @ Idle, or a value above 3 (not a series).  Only our own
+    @ claim is restored, and the claim is dropped either way.
+    ldr r0, [r4, #0x158]
+    cmp r0, #0
+    beq.w iv_apply_done
+    movs r0, #0
+    str r0, [r4, #0x158]
+    @ The switch is re-read here, not trusted from the loop
+    @ top: turned off since this poll began, it wins and
+    @ nothing is restored.  A cleared loaded selection (the
+    @ menu's disable, or a failed load) likewise wins, so a
+    @ claim from before one can never re-enable a stopped
+    @ host; and a bit somebody else turned back on is theirs.
+    ldr r0, [r4, #0x28]
+    cmp r0, #0
+    beq.w iv_apply_done
+    ldr r0, [r4, #0x14]
+    cmp r0, #0
+    beq.w iv_apply_done
+    tst.w r6, #1
+    bne.w iv_apply_done
+    orr.w r6, r6, #1
+    strb r6, [r5, #16]
+    dmb sy
+iv_apply_done:
+    pop.w {{r5, r6, r7, pc}}
+iv_worker_cb:
+    @ Signalled once, never returns (GRID Z6GRID shape).  The
+    @ switch decides the cadence.  Off: any claim is voided
+    @ without a restore (the menu's stop owns the host; a
+    @ later switch-on re-stages through the menu and the next
+    @ poll starts afresh), the interval struct and the host
+    @ are not even read, and the switch alone is re-read after
+    @ 1 s.  On: poll the interval state, decide, sleep 500 ms
+    @ -- an immediate start's fixed 3 s stock delay before its
+    @ first shot leaves about 2.5 s or more of margin, and the
+    @ worst first poll after a switch-on is one 1 s off-sleep
+    @ away, still inside that delay.
+    push.w {{r4, r5, lr}}
+    adr.w r4, iv_state_lit
+    ldr r4, [r4, #4]
+iv_loop:
+    ldr r0, [r4, #0x28]
+    cmp r0, #0
+    bne.w iv_poll
+    movs r0, #0
+    str r0, [r4, #0x158]
+    movw r0, #{IV_OFF_MS}
+{call('r3', TASK_DELAY)}    b.w iv_loop
+iv_poll:
+    bl iv_read_state
+    bl iv_apply
+    movw r0, #{IV_POLL_MS}
+{call('r3', TASK_DELAY)}    b.w iv_loop
+iv_ensure_worker:
+    @ snd_ensure_worker shape renamed Z6SNDIV, client at +0x150,
+    @ callback iv_worker_cb.  Created unsignalled; the first
+    @ value_fn signals it.  Idempotent; preserves r4.
+    push.w {{r5, r6, lr}}
+    ldr r0, [r4, #0x150]
+    cmp r0, #0
+    bne.w iv_wok_done
+    movs r0, #0x60
+    movs r1, #0
+{call('r3', F_MALLOC)}    cmp r0, #0
+    beq.w iv_wok_fail
+    mov r5, r0
+    movs r1, #0
+    movs r2, #0x60
+iv_wok_zero:
+    subs r2, #4
+    str r1, [r5, r2]
+    bne.w iv_wok_zero
+    add.w r0, r5, #0x40
+{mov32('r1', TASK_TEMPLATE)}    movs r2, #0x1c
+iv_wok_copy:
+    subs r2, #4
+    ldr r3, [r1, r2]
+    str r3, [r0, r2]
+    bne.w iv_wok_copy
+    movs r1, #0x1c
+{call('r3', DCACHE_CLEAN)}    movw r0, #0x365a
+    movt r0, #0x4e53
+    str r0, [r5, #0x50]
+    movw r0, #0x4944
+    movt r0, #0x0056
+    str r0, [r5, #0x54]
+    movs r0, #0
+    str r0, [r5, #0x58]
+    movs r0, #-1
+    str r0, [r5, #0x5c]
+    movs r0, #1
+    str r0, [r5, #0x34]
+    add.w r0, r5, #0x20
+    add.w r1, r5, #0x50
+{call('r3', TASK_EVENT_CREATE)}    ldr r0, [r5, #0x20]
+    cmp r0, #0
+    ble.w iv_wok_regfail
+    adr.w r0, iv_worker_cb
+    adds r0, #1
+    str r0, [r5, #0x2c]
+    movs r0, #1
+    str r0, [r5, #0x30]
+    mov r0, r5
+{mov32('r1', TASK_ENTRY | 1)}    add.w r2, r5, #0x40
+{call('r3', TASK_CREATE)}    mov r6, r0
+    ldr r0, [r5]
+    cmp r0, #0
+    ble.w iv_wok_cleanup2
+    cmp r6, #0
+    bne.w iv_wok_cleanup1
+    mov r0, r5
+{call('r3', TASK_START)}    cmp r0, #0
+    bne.w iv_wok_cleanup1
+    dsb sy
+    movs r0, #2
+    str r0, [r5, #0x34]
+    dmb sy
+    str r5, [r4, #0x150]
+    dmb sy
+iv_wok_done:
+    pop.w {{r5, r6, pc}}
+iv_wok_cleanup1:
+    ldr r0, [r5]
+{call('r3', TASK_DELETE)}    cmp r0, #0
+    bne.w iv_wok_regfail
+    movs r0, #0
+    str r0, [r5]
+iv_wok_cleanup2:
+    ldr r0, [r5, #0x20]
+{call('r3', TASK_EVENT_DELETE)}    cmp r0, #0
+    bne.w iv_wok_regfail
+    movs r0, #0
+    str r0, [r5, #0x20]
+iv_wok_regfail:
+    movs r0, #3
+    str r0, [r5, #0x34]
+    dmb sy
+iv_wok_fail:
+    pop.w {{r5, r6, pc}}
+    .balign 4
+iv_state_lit:
+    .word {MARKER}, state
 """
 
 
@@ -1731,7 +2065,13 @@ def _enable_asm(man):
 
 def pack_package(man, resident_id):
     check_labels(CONFIG, LABELS.values())
+    def extra_relocs(tail):
+        pos = [i for i in range(len(tail) - 3)
+               if bytes(tail[i:i + 4]) == struct.pack("<I", MARKER)]
+        assert len(pos) == 1, pos   # interval state literal
+        return [i + 4 for i in pos]
+
     tail, relocs, init_off = build_tail(
         CONFIG, man, _sound_fns(man), _enable_asm(man),
-        STATE_SIZE, LABEL_TABLES)
+        STATE_SIZE, LABEL_TABLES, extra_relocs=extra_relocs)
     return pack(CONFIG, tail, relocs, init_off, resident_id)
