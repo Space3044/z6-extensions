@@ -2,9 +2,9 @@
 
 Custom loader + host APIs + independent card feature packages for the
 Nikon Z6, firmware **C 3.80 only**. Current batch
-`release-64bbcea1` (resident `0x15377ee4`, 2026-12-21;
+`release-8c77cba8` (resident `0x237d3fd2`, 2026-12-21;
 `EG162080.BIN` 34,815,510 bytes, SHA-256
-`64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`).
+`8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`).
 Hook audit: 70 hooks + 28 data differences. Boot wait: no initial delay,
 poll every 100 ms for 131 polls (nominal 0..13.0 s from the loader
 callback); the first 50 polls require both the GUI gate (stock GUI
@@ -29,7 +29,7 @@ rescue package and none may be presented as a safety net.
 | Path | What | Read first |
 | --- | --- | --- |
 | `loader/` | Firmware side: loader, all host APIs, static changes, package format, font tail, hook audit | `loader/AGENTS.md`, `loader/FIRMWARE.md` (every static change/API, resource ledger, new-package entry) |
-| `packages/` | Nine packages: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v54, AF v24, REMOTE v11, LAMP v1, DEMO v4; shared build machinery, tests | `packages/AGENTS.md`, `packages/REGISTRY.md` (sole fixed-number ledger), `packages/README.md` (per-package use and limits) |
+| `packages/` | Nine packages: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v55, AF v24, REMOTE v11, LAMP v1, DEMO v4; shared build machinery, tests | `packages/AGENTS.md`, `packages/REGISTRY.md` (sole fixed-number ledger), `packages/README.md` (per-package use and limits) |
 | `clients/` | REMOTE Bluetooth clients: `band/` Z6CAM v6 for the Xiaomi Band 8 Pro (m67, firmware v1.6.113 only; shutter, background location, time with time zone; standalone + merged watchfaces, explicit-tap load only) and `pc/` Windows PC client + fake camera sharing one protocol implementation. Authentication material and all other local inputs stay out | `clients/AGENTS.md`, then the directory's own |
 | `tools/host-builder/` | Direct-use entry: verifies user stock files by size and SHA-256, builds `EG162080.BIN`, and by default writes it only if it matches the pinned batch byte-for-byte (`--allow-unpinned`/`--no-font` are the development/bring-up exceptions) | its `AGENTS.md` (BATCH pin rules) |
 | `tools/pixel-merge-pc/` | PC pixel-shift merger (4/8/16/32; 8 is half measured, half interpolated) | `tools/AGENTS.md` |
@@ -91,7 +91,7 @@ default `loader/build` above, or give an absolute path.
 Direct use, from the repository root:
 `python3 tools/host-builder/build_host.py --help`.
 A clean rebuild must match
-`releases/release-64bbcea1/SHA256SUMS` except the
+`releases/release-8c77cba8/SHA256SUMS` except the
 `loader-manifest.json` line (it embeds the local build path and
 cannot reproduce across machines) and the batch `README.md` line
 (a record file, not a build product); GRID/PIXEL/AF/REMOTE byte-identity
@@ -156,10 +156,11 @@ never absorbed by editing checksums. Build outputs go to ignored
   hard limits. Cave space: eight caves; the H cave (the former
   2,298-byte language-padding gap, enabled for the wide-area
   AF (L) host after a D-G-grade pointer audit) holds the 1,020-byte
-  host and 1,264 contiguous free bytes; the G cave, its
+  host, the 406-byte card-scan fragment and 854 contiguous free
+  bytes; the G cave, its
   grey-frame host moved into the AF package, holds 2,114 free
   bytes (1,994 contiguous before the lamp host); the other six
-  hold 595 fragmented bytes -- 3,973 free in total. New firmware-side work still keeps logic
+  hold 821 fragmented bytes -- 3,789 free in total. New firmware-side work still keeps logic
   in a package where a package can hold it; expansion beyond
   these caves has not been researched
   (ledger in `loader/FIRMWARE.md`). Number changes

@@ -27,7 +27,7 @@
 | `0x1A` | HUD 宿主 | 横幅超时 | 是 | `EXT/loader/src/hud_host.py:570` |
 | `0x1D` | 探针公用槽 | LVPRB（当前探针）。同一张卡只放一个探针 | 是 | 仓库外探针 LVPRB（源码不在本仓库） |
 | `0x1E` | AF | 常驻链 | 是 | `EXT/packages/af/af_pkg.py:198` |
-| `0x26` | REMOTE | 常驻轮询，INIT 起占用；v11（现行批 `release-64bbcea1`）OFF 闲置 500 ms、在途／ON 恒 100 ms（ON 100 ms 为原厂状态机采样语义，不缩短）。旧 AUTO 已退役，不得再放入存储卡使用 | 是 | `EXT/packages/remote/remote_pkg.py:109` |
+| `0x26` | REMOTE | 常驻轮询，INIT 起占用；v11（现行批 `release-8c77cba8`）OFF 闲置 500 ms、在途／ON 恒 100 ms（ON 100 ms 为原厂状态机采样语义，不缩短）。旧 AUTO 已退役，不得再放入存储卡使用 | 是 | `EXT/packages/remote/remote_pkg.py:109` |
 
 survive 指启动后打了进出菜单 clear-all 不清除的标记；「—」表示
 本文件未登记该属性，以源码为准。

@@ -20,10 +20,10 @@ loader 本体、全部宿主 API、固件静态改动、包格式与打包工具
 API 签名、地址表与注意事项见 [AGENTS.md](AGENTS.md)。每个接口在功能包中的
 实际使用示例的索引见 [`../docs/API-EXAMPLES.md`](../docs/API-EXAMPLES.md)。
 
-**现行批次**：`release-64bbcea1`
+**现行批次**：`release-8c77cba8`
 （`EG162080.BIN` 34,815,510 字节，SHA-256
-`64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`，
-resident 指纹 `0x15377ee4`；70 个钩子点、28 处数据差异）。
+`8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`，
+resident 指纹 `0x237d3fd2`；70 个钩子点、28 处数据差异）。
 模拟器与 Unicorn 的结果不等于真机验证，见「限制」一节。
 
 ## 安全说明
@@ -271,8 +271,8 @@ python3 src/build_release.py \
 
 | 产物 | 说明 |
 | --- | --- |
-| `EG162080.BIN` | 发行固件（34,815,510 字节；本批次 SHA-256 `64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`，resident `0x15377ee4`）。这是修改过的原厂固件，不经公开渠道再分发。 |
-| `loader-eg.bin` | 不含字库尾巴的基础 EG（SHA-256 `3c550d383f043bc1f2ca66def5f3d0af2e3fe1ee50b603554433cb71363583b5`，基础 resident `0xb0b15fe6`），中间产物与测试输入。 |
+| `EG162080.BIN` | 发行固件（34,815,510 字节；本批次 SHA-256 `8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`，resident `0x237d3fd2`）。这是修改过的原厂固件，不经公开渠道再分发。 |
+| `loader-eg.bin` | 不含字库尾巴的基础 EG（SHA-256 `2b5c5fa801efb92fda74e70cf064026a79213a20a49778dd11a7ed4a5aa6c627`，基础 resident `0x10b37040`），中间产物与测试输入。 |
 | `loader-manifest.json` | 宿主地址与布局清单，功能包构建时读取；地址以此文件为准。 |
 | `release-manifest.json` | 发行批次清单（含输入校验值与 resident）。 |
 | `OFL-Noto-CJK.txt` | 随字库尾巴附带的 Noto OFL 许可证。 |
@@ -325,7 +325,13 @@ FAT 文件系统上只交付 8.3 短文件名，`AF.PATCH` 枚举为 `AF.PAT`，
 日志）。包身份由包内 META 与校验决定，不靠文件名。无包时日志
 记一行 `S=02`，其 M 字段为原厂扫描错误码，或 `0xCC` 加枚举数
 与拒绝数；无卡静默超时、无日志。日志
-`A:\Z6\WL.LOG` 首行之后每包一行，末尾附菜单宿主行。
+`A:\Z6\WL.LOG` 首行之后每包一行，末尾附菜单宿主行，打印的
+是枚举到的名字，FAT32 上为短名（`AF.PAT`，碰撞时 `AF~1.PAT`，
+拼法由写入存储卡的操作系统决定）。支持范围为 FAT32 与
+exFAT（Z6 机内格式化 32 GB 及以下为 FAT32、更大容量为
+exFAT），FAT12/16 不在支持范围内。多包缓冲分配失败时写死
+`A:\Z6\WL.PATCH` 的兜底路径仅 exFAT 有效（长名路径在 FAT
+上被原厂校验器拒绝），发布包中本无此文件，不构成支持面。
 
 包由 24 字节小端头（魔数 `Z6LP`、格式版本、resident 指纹、链接
 基址、包体长度与 CRC32）与若干段组成：TAIL（包代码与数据）、

@@ -6,7 +6,7 @@
 [`../loader/FIRMWARE.md`](../loader/FIRMWARE.md) 与
 [`../loader/AGENTS.md`](../loader/AGENTS.md)；固定编号与资源归属以
 [`../packages/REGISTRY.md`](../packages/REGISTRY.md) 为唯一登记处。
-本文只作索引，不复制契约。引用以文件与符号名为准，行号为当前批次（`release-64bbcea1`）的大致位置，会随改动漂移。
+本文只作索引，不复制契约。引用以文件与符号名为准，行号为当前批次（`release-8c77cba8`）的大致位置，会随改动漂移。
 
 ## 未提供全接口演示包的原因
 

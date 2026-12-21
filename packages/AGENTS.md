@@ -15,10 +15,10 @@ beyond what package work needs.
   code (file service, BodyVR, etc.) are hard-coded C 3.80 values with their
   contracts in comments; host addresses come from `loader-manifest.json` at
   build time.
-- Current batch `release-64bbcea1` (resident
-  `0x15377ee4`; EG 34,815,510 B, SHA-256
-  `64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`).
-  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v54, AF v24,
+- Current batch `release-8c77cba8` (resident
+  `0x237d3fd2`; EG 34,815,510 B, SHA-256
+  `8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`).
+  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v55, AF v24,
   REMOTE v11, LAMP v1, DEMO v4 (REMOTE v10 is superseded; do not
   use it). `S=01` in `WL.LOG` means only that a package loaded;
   never tick a function off from the load result alone. Boot wait:
@@ -31,19 +31,19 @@ beyond what package work needs.
   batches or stale AF/REMOTE copies; `release-545b3044` in
   particular has a known extended-exposure freeze and must not
   be flashed. Batch SHA256SUMS in
-  `../releases/release-64bbcea1/`:
+  `../releases/release-8c77cba8/`:
 
   | Package | Bytes | SHA-256 |
   | --- | ---: | --- |
-  | `SLOW.PATCH` | 2932 | `218ba53c952e308f93ab51c92003b384b9a3e9aab0f09c974f1b21e35a1c0787` |
-  | `SOUND.PATCH` | 6792 | `850c1f99e010c5f39d0af18b439259d79dedefec4cda852bfaac06a79a722322` |
-  | `GRID.PATCH` | 6892 | `095ca5d15360ff0832cac0d80f370d3d18ef85d7a340ba0e542af9d2dadbf46f` |
-  | `JOY.PATCH` | 1356 | `4bfc24b7104ea6ca3b5eb88be6290272ad9bd8b906f28afa60ceadcde7607cfa` |
-  | `PIXEL.PATCH` | 70840 | `44a0c25a47c6912bccb17df9bdc3dd778c348e68261a12ea11251ecc81e51d16` |
-  | `AF.PATCH` | 36628 | `c57617f45a417fb838af71e900493ea383f7158a72f30c5f3fd83b169ae96b48` |
-  | `REMOTE.PATCH` | 6608 | `b254cd7bc61e410bfaf17ac35dd5bb6cc9381d8e6af1bb0cea019bf4f3db8406` |
-  | `LAMP.PATCH` | 1216 | `91735511f4c534bf62ba58b2eeea666f0a76ec09c88c1714861cada9bbb6353f` |
-  | `DEMO.PATCH` | 1744 | `e920dec0b2bdf5908790bf724e33808438246acae90865b258a59725c9b6b93e` |
+  | `SLOW.PATCH` | 2932 | `77a33bafbe63a1833c0e6d2da87ae0cbfe5f8cb11dbb2d29b431d2075fff601c` |
+  | `SOUND.PATCH` | 6792 | `ca7857940f0f3d23f3ef880a9d6ea271c85fc89f7da07aee6685a209add5915f` |
+  | `GRID.PATCH` | 6892 | `4bc2d8d861002833e33f0d120a4e5dbddfbb1a6ff1d189fb010248be93143cc0` |
+  | `JOY.PATCH` | 1356 | `8a66c40b1050d032237d8f17e51acb5c76c9469746a82ed51116ec3dede64bb2` |
+  | `PIXEL.PATCH` | 70876 | `40c602ecb34b8349b8a1b7ea7ba9dbb029a18e96bd32a9739eb92832120d4362` |
+  | `AF.PATCH` | 36628 | `93e4d61e2c044e7700621229c7eae6c990dffc5033e9e0c1e5185a6c2f37f100` |
+  | `REMOTE.PATCH` | 6608 | `63b67345c23db7b714c9df5c79ad7585621c9e66787f04b83f79ad3e310841ca` |
+  | `LAMP.PATCH` | 1216 | `0201f4ad3daaafe6effdab95d04901499503c3dd41b436a2e267a6f5f74039b3` |
+  | `DEMO.PATCH` | 1744 | `2976e58543260bcc4eea3a94cd3ebd41990c208e61ac0cbb5043f4aefd989110` |
 
 - **Compiler sensitivity:** GRID/PIXEL/AF/REMOTE carry compiled C
   blobs; byte-identity of all four was verified
@@ -114,8 +114,8 @@ Parameters (as defined in `common/cli.py`; the nine
   2. `--release-manifest` if given, else `release-manifest.json` **next to
      the loader manifest** — the normal release case, because the font tail
      changes the resident and the loader manifest holds only the base
-     resident (`0xb0b15fe6` for batch `release-64bbcea1`), not the release one
-     (`0x15377ee4`);
+     resident (`0x10b37040` for batch `release-8c77cba8`), not the release one
+     (`0x237d3fd2`);
   3. the loader manifest's base `resident_id` (test copies against a bare
      `loader-eg.bin`).
   The build prints the manifest path and `resident 0x... (from <source>)`;
@@ -153,7 +153,7 @@ size, tail size, and SHA-256.
 | `grid/grid_pkg.py` (1191 lines) / `grid/build.py` | GRID v5: merged 画幅与辅助线 page (group 1, six rows), all guide/frame/mask handler logic registered via the firmware grid host, crop-mark menu row + generation-time XMP handler wrapper, C blob build; `GRID.CFG`. Needs clang + ld.lld + nm. |
 | `grid/crop_core.c` (155 lines) / `grid/crop_core.h` (91 lines) | Freestanding C crop-mark core: generation-time guards + 372-byte Adobe `crs:` crop through the stock bounded append, coordinates from the capture record's CropArea rectangle; no file I/O, no task, no card log. Shared by camera blob and host test. |
 | `joy/joy_pkg.py` (293 lines) / `joy/build.py` | JOY v3: input slot 0 remap (menu/playback only); `JOY.CFG`. |
-| `pixel/pixel_pkg.py` (7559 lines) / `pixel/build.py` | PIXEL v54: menu + calibration submenu, arming and full-press interception (input slot 1), series state machine, settings snapshot/restore, HUD banners, calibration and marking orchestration, `PIXEL.CFG` / `PIXELCAL.DAT`. |
+| `pixel/pixel_pkg.py` (7584 lines) / `pixel/build.py` | PIXEL v55: menu + calibration submenu, arming and full-press interception (input slot 1), series state machine, settings snapshot/restore, HUD banners, calibration and marking orchestration, `PIXEL.CFG` / `PIXELCAL.DAT`. |
 | `pixel/cal_core.c` (2010 lines) / `pixel/cal_core.h` (211 lines) | Freestanding C core, fixed-point, no floating point: in-camera NEF green-subgrid registration + MakerNote marking. Shared by camera blob and host test. |
 | `pixel/cal_blob_build.py` | Build-time clang + ld.lld compile to a position-independent Thumb blob embedded in the TAIL; source-hash cache in the system temp dir; no prebuilt blob/hex in the repo. |
 | `af/af_pkg.py` (1335 lines) / `af/build.py` | AF v24 glue: group 4 parent (seven rows) + group 5/6 nested subpages, nine choice lists, `AF.CFG`, timer chain 0x1E + worker, C blob build (wide-af host address injected from the manifest; `Z6_AF_WIDEL_PROBE=1` is a test-only probe build, never a release package). |
@@ -360,7 +360,7 @@ next shot.
 - `Z6\JOY.CFG` (8 B, magic `Z6JY`); missing/corrupt = **ON**. OFF or failed
   slot registration = report passed through byte-identical. Absent = stock.
 
-### PIXEL v54
+### PIXEL v55
 
 - 像素变化拍摄 / Pixel shift shooting (150), sub-page: Enable (100),
   像素拍摄张数 / Number of shots (200; 4/8/16/32, default 4),
@@ -417,7 +417,10 @@ next shot.
   cells [1,2,3,4,9,10,11,12], never impersonating Nikon mode 2. Group number
   derives from folder number + first-frame filename, not a camera counter.
   Discipline: pre-series DCIM baseline scan (scan failure = shoot anyway,
-  unmarked); wait for card idle (max 10 s, timeout = whole group unmarked);
+  unmarked; the callback skips names holding + , ; = [ ] -- legal FAT
+  short-name characters the stock FAT path validator refuses, so a
+  foreign directory cannot fail the whole round on FAT32; DCF names
+  never hold them); wait for card idle (max 10 s, timeout = whole group unmarked);
   new NEF count must equal frame count exactly; all pre-validation passes
   before writing any file; two-phase append, final 8-byte pointer commit,
   any failure rolls the pointer back — photos remain valid ordinary NEFs.

@@ -73,11 +73,11 @@ STOCK = {
 # directory, unless --allow-unpinned (or --no-font) was given, in
 # which case BUILD-REPORT.json records matches_pinned_batch false.
 BATCH = {
-    "name": "release-64bbcea1",
+    "name": "release-8c77cba8",
     "eg_file": "EG162080.BIN",
     "eg_size": 34815510,
-    "eg_sha256": "64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c",
-    "resident_id": 0x15377EE4,
+    "eg_sha256": "8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c",
+    "resident_id": 0x237D3FD2,
 }
 EG_MODULE = b"eg1620_038000.bi"
 
