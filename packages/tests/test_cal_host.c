@@ -538,12 +538,17 @@ static void m_ui(void *c, int code) {
     if (mock_nui < 64) mock_ui[mock_nui++] = code;
 }
 static void m_fin(void *c) { (void)c; }
+static int read_all(const char *, unsigned char *, int);
+static void write_all(const char *, const unsigned char *, int);
+static int h_crc16(const unsigned char *, int);
 int run_cal_mock(void) {
+    /* v56 Nikon 8: 4 cells twice (frame 5 = origin
+     * again, adjusted independently like 32's frame 17) */
     static const unsigned char defpos[16] = {
-        0,0, 28,0, 28,29, 0,29, 23,23, 40,23, 40,44, 23,44};
+        0,0, 28,0, 28,29, 0,29, 0,0, 28,0, 28,29, 0,29};
     static const int ideal[18] = {
-        0,0, -256,0, -256,256, 0,256, -128,128,
-        -384,128, -384,384, -128,384, 0,0};
+        0,0, -256,0, -256,256, 0,256, 0,0,
+        -256,0, -256,256, 0,256, 0,0};
     CalOps ops;
     int frames, status, i;
     memset(&ops, 0, sizeof(ops));
@@ -597,6 +602,25 @@ int run_cal_mock(void) {
                frames, ws2.valid_mask, ws2.cur_pos[2], ws2.cur_pos[3]);
         if (frames != 8 || !(ws2.valid_mask & 2) ||
             ws2.cur_pos[2] != mock_ws.tables[1][2]) return 1;
+    }
+    /* v56: the same file with byte6 cleared is a diagonal
+     * table -- bit dropped, defaults drive, 4/16 intact */
+    {
+        unsigned char b[184];
+        int n = read_all("/tmp/calrun_PIXELCAL.DAT", b, sizeof(b)), crc;
+        CalWs ws3;
+        if (n < 112 || b[6] != 2) return 1;
+        b[6] = 0;
+        crc = h_crc16(b, 110);
+        b[110] = (unsigned char)(crc >> 8);
+        b[111] = (unsigned char)crc;
+        write_all("/tmp/calrun_PIXELCAL.DAT", b, n);
+        memset(&ws3, 0, sizeof(ws3));
+        cal_prepare(&ops, &ws3, 1, 8, defpos, ideal, 0);
+        printf("diagonal table dropped: mask=%d pos1=%d,%d\n",
+               ws3.valid_mask, ws3.cur_pos[2], ws3.cur_pos[3]);
+        if ((ws3.valid_mask & 2) || ws3.cur_pos[2] != defpos[2])
+            return 1;
     }
     return 0;
 }
@@ -714,6 +738,8 @@ int run_pixel32_tests(void) {
            mock_nfiles);
     if (status != 1 || mock_ws.valid_mask != 9) fail = 1;
     n = read_all("/tmp/calrun_PIXELCAL.DAT", buf, sizeof(buf));
+    v1[6] = 2;   /* v56 pattern byte joins on any save */
+    i = h_crc16(v1, 110); v1[110] = i >> 8; v1[111] = i;
     if (n != 184 || memcmp(buf, v1, 112)) fail = 1;
     if (memcmp(buf + 112, "Z6P2", 4) || buf[116] != 8 ||
         buf[117] || h_crc16(buf + 112, 70) !=

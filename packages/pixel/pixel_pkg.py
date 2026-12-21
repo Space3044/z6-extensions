@@ -23,8 +23,21 @@ for every later series of that count.  32 frames is the
 pixels.  Calibration frames are not auto-deleted.  Output is
 NEF; merging is a computer job, not done in camera.  Each frame
 gets MakerNote group/position markers (0x56/0x5e) so a merger
-can recognise the group; the 8-frame mode uses this project's
-own mode code, not Nikon's two-pass layout.  v52 changes only
+can recognise the group; 8 frames is Nikon's layout (the 4
+whole-pixel cells twice, mode 2).  v56: 8/32 marking adds a
+second stage for NX Studio, whose repeated-shot noise
+reduction looks the model up in an XMP table the Z6 is not
+in -- a tag-700-free IFD0 copy appended at EOF and the TIFF
+header switched to it only after readback, stock directory
+and XMP left in the file (in-camera crop marks in that XMP
+no longer apply to 8/32); 4/16 keep the stock directory.
+The retired diagonal 8 calibration table is dropped on load
+(PIXELCAL.DAT byte6), so 8 shows uncalibrated until it is
+recalibrated on the new cells.  v56 was the first test of
+that chain and carried a per-file card diagnostic for 8/32
+marking only; v57 removes it and changes nothing else
+(one version, one binary), so the package writes no card
+log and the series trace stays RAM-only.  v52 changes only
 the marker's IO chunking (16KB readback pieces, whole-directory
 reads; same gates, ranges and two-stage commit -- see
 cal_core.c), cutting file-service calls per file, not bytes.
@@ -81,7 +94,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]
 from meta_section import PKG_PIX1  # noqa: E402
 
 CONFIG = dict(
-    file="PIXEL.PATCH", version=55,
+    file="PIXEL.PATCH", version=57,
     pkg=PKG_PIX1, name="PIXEL", order_key=150, summary_prio=0,
     label=("像素变化拍摄", "Pixel shift shooting"), flags=0x303,
     magic_ok=0x5A365031,    # 'Z6P1'
@@ -3425,7 +3438,9 @@ pix_s_premove_lit:
 pix_s_pf_lit:
     .word 0x5049584c, pix_s_pf
 pix_log_write:
-    @ v48: NO card log (user decision).  This was the one
+    @ v48: NO series card log (user decision), and v57
+    @ removed the marker's test diagnostic too.  This
+    @ was the one
     @ place PIXEL.LOG was ever opened (truncate + write
     @ the RAM buffer + close); every flush in this
     @ package and the C core's log_flush land here, so a
@@ -3465,8 +3480,9 @@ pix_s_tgt2:
 pix_s_ok:
 """ + _ascii_asm(" ok=") + """
 pix_positions:
-    @ 4: 2x2 step (28,29); 8: + half-offset 2x2;
-    @ 16: 4x4 snake.  v26 pooled-fit intermediate:
+    @ 4: 2x2 step (28,29); 8: the same 4 cells twice
+    @ (Nikon layout, v56); 16: 4x4 snake.  v26 pooled-fit
+    @ intermediate:
     @ x levels 23/28/40, y levels 23/29/44.
     @ v43 32 (off 56): Z7II standard order (capture.c
     @ 80-88), the 16 half-pixel grid twice verbatim,
@@ -3474,7 +3490,7 @@ pix_positions:
     @ sequence (frame 17 = origin again).
     .byte 0, 0, 28, 0, 28, 29, 0, 29
     .byte 0, 0, 28, 0, 28, 29, 0, 29
-    .byte 23, 23, 40, 23, 40, 44, 23, 44
+    .byte 0, 0, 28, 0, 28, 29, 0, 29
     .byte 0, 0, 23, 0, 28, 0, 40, 0
     .byte 40, 23, 28, 23, 23, 23, 0, 23
     .byte 0, 29, 23, 29, 28, 29, 40, 29
@@ -6613,7 +6629,7 @@ pix_s_postab_none:
 pix_cal_prepare:
     @ r0 idx r1 count r2 pos_off r3 snap_cal, r4=state
     @ -> r0 frames / 0 alloc fail.  Preserves r4-r9.
-    @ v43/v47: CalWs 9956B (Thumb sizeof, marker plans
+    @ v43/v47: CalWs 10340B (Thumb sizeof, marker plans
     @ appended) + CalOps 68B at
     @ +12288 in a 16384B malloc (v53 CalOps 72B, the
     @ canceled callback appended at +68); valid_mask +292.
@@ -6815,7 +6831,7 @@ pix_mark_run_done:
 pix_ideal_table:
     .word 0, 0, -256, 0, -256, 256, 0, 256, 0, 0
     .word 0, 0, -256, 0, -256, 256, 0, 256
-    .word -128, 128, -384, 128, -384, 384, -128, 384, 0, 0
+    .word 0, 0, -256, 0, -256, 256, 0, 256, 0, 0
     .word 0, 0, -128, 0, -256, 0, -384, 0
     .word -384, 128, -256, 128, -128, 128, 0, 128
     .word 0, 256, -128, 256, -256, 256, -384, 256

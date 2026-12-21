@@ -13,7 +13,8 @@ and returns; the series runs in the worker (mock signal
 only schedules, pump_worker() runs it, so a synchronous
 series in the timer cb would fail the producer test).
 Image review (playback root) must not reset the trigger.
-v48: there is no PIXEL.LOG any more (user decision) --
+v48: there is no PIXEL.LOG any more (user decision),
+and v57 removed the 8/32 marker test diagnostic too --
 F_OPEN refuses every .LOG path in every scenario, the
 RAM trace buffer is read directly as a code-path trace,
 and scenario 87 proves an old card PIXEL.LOG is left
@@ -347,10 +348,10 @@ def level_px(v, pts):
     return 1.5 + 0.5 * (v - pts[3]) / (pts[3] - pts[2])
 
 
-def pixelcal_v1(mask=1, saved4=(0,0,28,0,28,26,0,26)):
+def pixelcal_v1(mask=1, saved4=(0,0,28,0,28,26,0,26), pattern=0):
     # v42 112B file: real-camera 4-shot table
     b = bytearray(112)
-    b[:4] = b"Z6PC"; b[4] = 1; b[5] = mask
+    b[:4] = b"Z6PC"; b[4] = 1; b[5] = mask; b[6] = pattern
     b[8:8 + len(saved4)] = bytes(saved4)
     b[110:112] = crc16(b[:110]).to_bytes(2, "big")
     return bytes(b)
@@ -384,8 +385,8 @@ def build_tail():
     assert sections[3] == struct.pack("<I", 0), "PIXEL has EDITS"
     meta = sections[5]
     pkg_id, version = struct.unpack_from("<II", meta, 0)
-    assert pkg_id == 0x50495831 and version == 55, hex(pkg_id)
-    # v48: no card log -- the path string itself is gone
+    assert pkg_id == 0x50495831 and version == 57, hex(pkg_id)
+    # no card log at all: no .LOG path in the binary
     assert b".LOG" not in data and b"PIXEL.CFG" in data
     tail = bytearray(sections[1])
     # package audit: exactly two F1F1 movw sites (move +
@@ -587,6 +588,8 @@ class Harness:
         self.make_nefs = False
         self.mark_nefs = False   # v47 real-layout NEFs
         self.mark_cap_stuck = False
+        self.nx_fail_file = None  # v56: fail its dir append
+        self.mark_no_xmp = False
         self.mark_open_owned = []
         # v52: (op, path, pos, len) for real card NEFs
         # only (calibration nef_shifts fixtures excluded),
@@ -1133,7 +1136,7 @@ class Harness:
         elif addr == F_OPEN:
             path = self.read_str(uc.reg_read(UC_ARM_REG_R0))
             mode = uc.reg_read(UC_ARM_REG_R1)
-            # v48: NO path may open a log file, any mode
+            # no card log is ever opened, any scenario
             assert not path.upper().endswith(".LOG"), path
             self.open_calls.append((path, mode))
             if mode == 2:
@@ -1172,6 +1175,11 @@ class Harness:
                                uc.reg_read(UC_ARM_REG_R2))
             nptr = uc.reg_read(UC_ARM_REG_R3)
             path, pos = self.fds[fd]
+            if (self.nx_fail_file
+                    and path.endswith(self.nx_fail_file)
+                    and length == 330):
+                self.ret(-1)   # the no-XMP IFD0 copy append
+                return
             # v47: writes honour the file position and
             # extend with zeros (stock semantics); the old
             # always-append mock could not test a random
@@ -1313,8 +1321,16 @@ class Harness:
                 self.nef_seq += 1
                 pth = (f"A:\\DCIM\\101NCZ_6\\"
                        f"DSC_{2400 + self.nef_seq:04d}.NEF")
-                self.files[pth] = z6fx.make_nef(
-                    seed=self.nef_seq)
+                _nef = z6fx.make_nef(seed=self.nef_seq)
+                if self.mark_no_xmp:
+                    _b = bytearray(_nef)
+                    for _i in range(28):
+                        if struct.unpack_from(
+                                "<H", _b, 10 + _i * 12)[0] == 700:
+                            struct.pack_into(
+                                "<H", _b, 10 + _i * 12, 0x02BD)
+                    _nef = bytes(_b)
+                self.files[pth] = _nef
                 self.entry_meta[pth] = (
                     0x20, 0x5D90, 0x6000 + self.nef_seq * 0x20,
                     None)
@@ -2993,15 +3009,15 @@ def main():
     assert h.sub_value(1) == "4"
     assert h.files["A:\\Z6\\PIXEL.CFG"] == cfg(0, 0 | 8)
 
-    # 56. v21 8 frames, 3 s delay: half-offset positions,
+    # 56. v21 8 frames, 3 s delay: Nikon 4 cells twice
+    #     (v56; the diagonal half-offset layout is retired),
     #     WAIT from snapshot, MF raw suppressed (>4)
     h = Harness(files={"A:\\Z6\\PIXEL.CFG": cfg(0, 1 | 8)})
     h.init(); h.run_series()
     log = h.log()
     assert len(h.releases) == 8, log
     pays = [pay for _r, _c, pay in h.sends if pay]
-    pos8 = [(0,0),(28,0),(28,29),(0,29),
-            (23,23),(40,23),(40,44),(23,44)]
+    pos8 = [(0,0),(28,0),(28,29),(0,29)] * 2
     assert pays == [bytes([0,x,0,y,0,16,16,0,0,2])
                     for x, y in sum(([(x,y+36),(x,y)]
                                      for x,y in pos8), [])
@@ -3469,7 +3485,7 @@ def main():
           f"releases={len(h.releases)}")
     assert len(h.releases) == 66, log
     tab = h.files["A:\\Z6\\PIXELCAL.DAT"]
-    assert len(tab) == 184 and tab[:112] == pixelcal_v1(), tab
+    assert len(tab) == 184 and tab[:112] == pixelcal_v1(pattern=2), tab
     assert tab[112:116] == b"Z6P2" and tab[116] == 8, tab
     assert crc16(tab[112:182]) == int.from_bytes(tab[182:184],
                                                  "big")
@@ -3641,6 +3657,15 @@ def main():
         assert len(set(ptrs)) == 4, ptrs
         return [h.utf16_at(x) for x in ptrs]
     zh_none = [f"{n} 张 未标定" for n in (4, 8, 16, 32)]
+    # v56: a diagonal 8 table (bit set, byte6 = 0) is
+    # dropped on load; the same bytes with byte6 = 2 are
+    # the two-pass table and stand
+    def cal8(pattern):
+        b = bytearray(pixelcal_v1(mask=3))
+        b[6] = pattern
+        b[40:56] = bytes([0, 0, 28, 0, 28, 29, 0, 29] * 2)
+        b[110:112] = crc16(b[:110]).to_bytes(2, "big")
+        return bytes(b)
     bad_ext = bytearray(pixelcal_184()); bad_ext[120] ^= 1
     bad_v1 = bytearray(pixelcal_v1()); bad_v1[9] ^= 1
     for dat, want in (
@@ -3651,6 +3676,9 @@ def main():
              ["4 张 已标定", "8 张 未标定", "16 张 未标定",
               "32 张 已标定"]),
             (bytes(bad_ext), ["4 张 已标定"] + zh_none[1:]),
+            (cal8(0), ["4 张 已标定"] + zh_none[1:]),
+            (cal8(2), ["4 张 已标定", "8 张 已标定"]
+             + zh_none[2:]),
             (bytes(bad_v1), zh_none)):
         files = {} if dat is None else \
             {"A:\\Z6\\PIXELCAL.DAT": dat}
@@ -3831,6 +3859,34 @@ def main():
                  "mode": b5e[4], "slot": b5e[5]},
                 stock, note, nlen)
 
+    def dir_of(data, off=None):
+        if off is None:
+            off, = struct.unpack_from("<I", data, 4)
+        n, = struct.unpack_from("<H", data, off)
+        ents = [data[off + 2 + i * 12:off + 14 + i * 12]
+                for i in range(n)]
+        nxt, = struct.unpack_from("<I", data, off + 2 + n * 12)
+        return off, ents, nxt
+
+    def check_nx_dir(data, orig):
+        # v56: header points at the appended copy; entries
+        # are the stock ones minus tag 700, verbatim (EXIF
+        # pointer included), next verbatim; stock IFD0 and
+        # XMP bytes untouched; size = marked + copy
+        root, ents, nxt = dir_of(data)
+        _r, stock, snxt = dir_of(orig)
+        assert root != 8 and root % 2 == 0
+        assert ents == [e for e in stock
+                        if struct.unpack_from("<H", e)[0] != 700]
+        assert nxt == snxt
+        assert data[8:8 + 2 + 28 * 12 + 4] == \
+            orig[8:8 + 2 + 28 * 12 + 4]
+        assert data[552:552 + 64] == orig[552:552 + 64]
+        marked = len(orig) + (len(orig) & 1) + z6fx.NOTE_LEN + 68
+        assert root == marked + (marked & 1)
+        assert len(data) == root + 2 + 27 * 12 + 4
+        return root
+
     def mark_card():
         files, meta = {}, {}
         for i, n in enumerate((2399, 2400)):
@@ -3921,14 +3977,18 @@ def main():
     assert h.hud_clear_ctx == [(0, False), (0, True)], \
         h.hud_clear_ctx
     assert "A:\\Z6\\PIXEL.LOG" not in h.files
+    assert not [f for f in h.files if f.upper().endswith(".LOG")]
+    assert dir_of(h.files[
+        "A:\\DCIM\\101NCZ_6\\DSC_2401.NEF"])[0] == 8
     assert not [c for c in h.hud_calls
                 if len(c) > 1 and isinstance(c[1], str)
                 and "完成" in c[1]]
     assert h.word(h.state() + 0x15C) == 0 and not h.fds
     check_mark_io(h, 4)
 
-    # 83. diagonal 8: private mode 0x88, shooting frame,
-    #     true cells -- never Nikon mode 2
+    # 83. Nikon 8 (v56): 4 cells twice, mode 2, frame
+    #     1..8, slot 1..4 then 17..20; every file switched
+    #     to the no-XMP IFD0 copy, no card log
     files, meta = mark_card()
     files["A:\\Z6\\PIXEL.CFG"] = cfg(0, 1)   # count 8
     h = Harness(files=files, entry_meta=meta)
@@ -3937,12 +3997,36 @@ def main():
     h.set_menu(); h.action(); h.drive_series()
     log = h.log()
     assert "MARKEND ok count=8" in log, log
-    ms = [marker_of(h.files[
-        f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"])[0]
-        for i in range(1, 9)]
+    assert log.count("NXDIR f=") == 8, log
+    ms = []
+    for i in range(1, 9):
+        data = h.files[f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"]
+        check_nx_dir(data, z6fx.make_nef(seed=i))
+        ms.append(marker_of(data)[0])
     assert [(m["mode"], m["frame"], m["slot"]) for m in ms] == \
-        [(0x88, i, c) for i, c in enumerate(
-            [1, 2, 3, 4, 9, 10, 11, 12], 1)], ms
+        [(2, i, i if i <= 4 else i + 12) for i in range(1, 9)], ms
+    assert "MARK count=8 mode=2" in log, log
+    assert log.count("NXDIR f=") == 8 \
+        and log.count("why=0 state=1") == 8, log
+    assert not [f for f in h.files if f.upper().endswith(".LOG")]
+    assert not [c for c in h.open_calls
+                if c[0].upper().endswith(".LOG")]
+    # whole chain: the camera-written files (switched
+    # directory and all) group cleanly in the PC tool
+    import tempfile
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]
+                           / "tools" / "pixel-merge-pc"))
+    import z6_groups
+    with tempfile.TemporaryDirectory() as _td:
+        for i in range(1, 9):
+            (Path(_td) / f"DSC_{2400+i:04d}.NEF").write_bytes(
+                h.files[f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"])
+        _scan = z6_groups.scan_folder(_td)
+        assert len(_scan["marked"]) == 1 and not _scan["bad"], _scan
+        _g = _scan["marked"][0]
+        assert _g["complete"] and _g["mode"] == 2 \
+            and _g["order"] == "nikon-frame" \
+            and _g["frames"] == list(range(1, 9)), _g
 
     # 84. card still writing at END (capture byte stuck):
     #     the scan's own 10 s bound fails, whole group
@@ -3997,12 +4081,24 @@ def main():
         assert f"MARKEND ok count={count}" in log, log
         assert log.count(" ok\n") == count, log
         assert len(log) < 24584, len(log)
-        ms = [marker_of(h.files[
-            f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"])[0]
-            for i in range(1, count + 1)]
+        ms = []
+        for i in range(1, count + 1):
+            data = h.files[
+                f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"]
+            if count == 32:
+                check_nx_dir(data, z6fx.make_nef(seed=i))
+            else:
+                assert dir_of(data)[0] == 8   # 16: XMP stays
+            ms.append(marker_of(data)[0])
         assert [(m["mode"], m["frame"], m["slot"])
                 for m in ms] == [(mode, f, f) for f in frames], ms
-        check_mark_io(h, count)
+        if count == 16:
+            check_mark_io(h, count)
+        else:
+            assert log.count("NXDIR f=") == 32 \
+                and log.count("why=0 state=1") == 32, log
+        assert not [f for f in h.files
+                    if f.upper().endswith(".LOG")]
 
     # 87. v48 no card log: an old PIXEL.LOG already on
     #     the card is left byte-identical (never opened,
@@ -4309,6 +4405,55 @@ def main():
         f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"])[0]
         is not None for i in range(1, 5))
     assert h.value() == "OFF" and not h.fds
+
+    # 95. v56 directory stage failure mid-group: the
+    #     append of frame 5's no-XMP copy is refused by
+    #     the card.  Frames 1-4 were already switched and
+    #     must be restored; the whole group stays marked
+    #     (mode 2) on the stock directory, no photo is
+    #     half-switched, and the banner reports it (the
+    #     RAM trace says which file and why; no card log).
+    files, meta = mark_card()
+    files["A:\\Z6\\PIXEL.CFG"] = cfg(0, 1)
+    h = Harness(files=files, entry_meta=meta)
+    h.init(); h.mark_nefs = True
+    h.nx_fail_file = "DSC_2405.NEF"
+    h.set_menu(); h.action(); h.drive_series()
+    log = h.log()
+    assert "NXFAIL f=4 why=15 restored=4/4" in log \
+        and "MARKEND" not in log, log
+    for i in range(1, 9):
+        data = h.files[f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"]
+        assert dir_of(data)[0] == 8, i       # stock directory
+        m = marker_of(data)[0]
+        assert (m["mode"], m["frame"]) == (2, i), m
+    assert "NXDIR f=4 why=15" in log, log
+    # frames 1-4 keep the orphan copy tail, 5-8 never got
+    # one; every header is back on the stock directory
+    # (asserted above), and nothing was logged to the card
+    _sizes = [len(h.files[f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"])
+              for i in range(1, 9)]
+    assert min(_sizes[:4]) > max(_sizes[4:]), _sizes
+    assert not [f for f in h.files if f.upper().endswith(".LOG")]
+    assert h.hud_calls[-1] == (
+        "show", "未写入标记 照片完好",
+        "Not marked: photos OK", 3000), h.hud_calls
+    assert h.value() == "OFF" and not h.fds
+
+    # 96. v56 no tag 700 at all: nothing to copy, the
+    #     group still marks and counts as done (state=2)
+    files, meta = mark_card()
+    files["A:\\Z6\\PIXEL.CFG"] = cfg(0, 1)
+    h = Harness(files=files, entry_meta=meta)
+    h.init(); h.mark_nefs = True; h.mark_no_xmp = True
+    h.set_menu(); h.action(); h.drive_series()
+    assert "MARKEND ok count=8" in h.log(), h.log()
+    for i in range(1, 9):
+        data = h.files[f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"]
+        assert dir_of(data)[0] == 8
+        assert marker_of(data)[0]["mode"] == 2
+    assert h.log().count("why=0 state=2") == 8, h.log()
+    assert not [f for f in h.files if f.upper().endswith(".LOG")]
 
     print("PIXEL UNICORN PASS")
 
