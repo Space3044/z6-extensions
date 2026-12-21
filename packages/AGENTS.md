@@ -445,8 +445,7 @@ next shot.
   with the shutter still held and **no in-progress banner**
   (by design); failure shows a 3 s banner. Not specially handled:
   dual-card B slot, filename wraparound at 9999, group-number
-  collision after format;
-  RAW+JPEG marks NEF only. **v52** marker IO is chunked
+  collision after format. **v52** marker IO is chunked
   (16 KB readback pieces, whole-directory reads): 85 file-service
   calls per file for the marker stage; chunking changes only the IO
   granularity, not the bytes written, gates or two-stage commit,
@@ -477,9 +476,9 @@ next shot.
   frames/delay/interval indices; legacy byte5=0 decodes as 4 frames/7 s/0).
   Missing/bad = 4/7 s/0. Switch forced OFF at boot and written back
   (settings bits kept); ON arms in RAM only; calibration mode is not
-  persisted. Calibration and marking recognise NEF only, and nothing forces
-  the shooting file format — user-facing text must tell the user to shoot
-  NEF/RAW. No in-camera merge (settled design: too slow in camera); the PC merge tool is
+  persisted. Calibration and series capture force uncompressed
+  14-bit NEF, so user-facing text must not ask the user to set the
+  file format first. No in-camera merge (settled design: too slow in camera); the PC merge tool is
   `../tools/pixel-merge-pc/`, not in this directory. Absent = no row, no full-press interception, stock.
 
 ### AF v25
