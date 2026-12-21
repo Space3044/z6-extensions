@@ -182,8 +182,10 @@ check("缺格标出", not miss["complete"] and miss["missing"] == [3]
 check("重复格标出且不丢片", not dup["complete"]
       and list(dup["duplicates"]) == [2] and len(dup["duplicates"][2]) == 2
       and len(dup["files"]) == 5 and "重复" in dup["status"])
-check("尼康8完整但警告不是对角8", nikon8["complete"]
-      and any("不是" in x and "对角" in x for x in nikon8["problems"]))
+check("尼康8完整无问题", nikon8["complete"]
+      and nikon8["problems"] == []
+      and [m["slot"] for m in nikon8["markers"]]
+      == [1, 2, 3, 4, 17, 18, 19, 20])
 
 # ---- 4. 未标记切组
 files = [os.path.join("x", "DSC_%04d.NEF" % (5001 + i)) for i in range(10)]
@@ -302,8 +304,8 @@ check("对角8完整拍摄序无问题", diag["complete"]
       and [m["slot"] for m in diag["markers"]] == cells
       and [os.path.basename(x) for x in diag["files"]]
       == ["DSC_%04d.NEF" % (4001 + i) for i in range(8)])
-check("尼康8仍带警告格号序", nik["order"] == "nikon-frame"
-      and any("两遍" in x for x in nik["problems"]))
+check("尼康8格号序无问题", nik["order"] == "nikon-frame"
+      and nik["problems"] == [])
 d = os.path.join(tmp, "diag8bad")
 for i in range(8):
     write(d, "DSC_%04d.NEF" % (4001 + i),
@@ -314,6 +316,24 @@ check("对角8格子错单列坏文件", len(s["bad"]) == 1
       and "格子" in s["bad"][0]["error"]
       and len(s["marked"]) == 1
       and s["marked"][0]["missing"] == [6])
+
+# ---- 9. 机内 8/32 的目录副本：文件头指向尾部追加的 IFD0
+#         （EXIF/标记还在原地），读取端照头走、认组不变
+d = os.path.join(tmp, "nxdir")
+for i in range(8):
+    blob = bytearray(make_nef(group=777, frame=i + 1, mode=2,
+                              slot=i + 1 if i < 4 else i + 13))
+    stock = bytes(blob[8:8 + 2 + 36 + 4])
+    if len(blob) & 1:
+        blob += b"\x00"
+    root = len(blob)
+    blob += stock
+    blob[4:8] = p32(root)
+    write(d, "DSC_%04d.NEF" % (6001 + i), bytes(blob))
+s = zg.scan_folder(d)
+check("目录副本8认组", len(s["marked"]) == 1 and not s["bad"]
+      and s["marked"][0]["complete"]
+      and s["marked"][0]["mode"] == 2)
 
 print("全部 %d 项 PASS：" % len(ok))
 for x in ok:

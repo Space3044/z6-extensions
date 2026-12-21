@@ -27,8 +27,10 @@
   tkinter from the standard library. Tests: `test_core.py`,
   `test_groups.py`, `test_gui_logic.py` (synthetic scenes, synthetic
   NEF headers and headless GUI logic with a fake merge — not
-  real-NEF evidence). The 8-shot mode is half measured, half
-  interpolated — never describe it as equivalent to 16 shots.
+  real-NEF evidence). 8 shots is the Nikon 4 cells twice
+  (same resolution, averaged); legacy 0x88 diagonal groups are
+  half measured, half interpolated — never describe either as
+  equivalent to 16 shots. Unmarked 8s are the two-pass layout.
 - This directory holds PC tools only (firmware generation, photo
   merging). The REMOTE Bluetooth clients -- band, PC client and
   fake camera -- live in `../clients/`; the camera-side package

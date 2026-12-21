@@ -7,11 +7,11 @@
   MakerNote 0x56 16B: "0100" + u32 组号 group + u32 frame(格号) + u32 1
   MakerNote 0x5e 28B: "0100" + u8 模式 mode + u8 格子 slot，其余 0
   模式 -> 张数：1->4，2->8，3->16，4->32（标记里没有「共几张」的数字段，
-  张数只由模式表达）。机内标记（PIXEL v47）4/16/32 照尼康写 1/3/4；
-  模式 2 是尼康 8 张（4 个位置拍两遍，frame 1..8、后 4 张 slot
-  17..20），和 Z6 对角半格 8 张不是一回事——读到会认，但组里 problems
-  会写明，合成端别当对角 8 用。Z6 对角 8 张机内写的是自有模式码
-  0x88（尼康只用 1..4，冒充不了、也误认不了），frame = 快门序 1..8，
+  张数只由模式表达）。机内标记照尼康写 1/2/3/4；模式 2 是尼康
+  8 张（4 个位置拍两遍，frame 1..8、后 4 张 slot 17..20），合成端
+  按四格两遍平均。旧版对角半格 8 张写的是自有模式码 0x88（尼康
+  只用 1..4，冒充不了、也误认不了），带标记的旧组仍照对角表合成，
+  frame = 快门序 1..8，
   slot = 真实格子 1,2,3,4,9,10,11,12；读的时候逐张核 slot，对不上
   就当坏标记单列，绝不猜。
   0x51 不是像素变化标记，是原厂常驻压缩信息项（真 Z6 本来就有），
@@ -22,7 +22,8 @@
     格号序 != 拍摄序（拍摄是蛇形，标记时已换算成格号）；
   * 未标记组 order="shooting"：files 按文件名 = 拍摄次序，frames 是
     拍摄序号 1..n，不是格号。要换算格号用下面的 SHOOTING_TO_FRAME
-    （4/16/32；Z6 对角 8 张没有尼康格号，合成端按自己的位置表处理）。
+    （4/8/16/32；未标记 8 张按现行四格两遍，旧对角只有带 0x88
+    标记才认得出来）。
   * 0x88 对角 8 张标记组 order 也是 "shooting"（frame 本来就是快门
     序），source="marked"、mode=0x88，合成端照对角位置表用即可。
 
@@ -45,9 +46,10 @@ MODE_COUNT = {1: 4, 2: 8, 3: 16, 4: 32, Z6_DIAGONAL_MODE: 8}
 COUNT_MODE = {4: 1, 8: 2, 16: 3, 32: 4}
 # 对角 8 张快门序 -> 真实格子（16 格空间；机内标记 slot 逐张照此）
 DIAGONAL_CELLS = [1, 2, 3, 4, 9, 10, 11, 12]
-# 拍摄次序 -> 尼康格号，抄自 nef_marker.py 的 GRID（8 张故意没有）
+# 拍摄次序 -> 尼康格号（8 张 frame 本来就是快门序 1..8）
 SHOOTING_TO_FRAME = {
     4: [1, 2, 3, 4],
+    8: [1, 2, 3, 4, 5, 6, 7, 8],
     16: [1, 5, 2, 6, 10, 14, 9, 13, 4, 8, 3, 7, 11, 15, 12, 16],
     32: list(range(1, 33)),
 }
@@ -180,6 +182,12 @@ def _probe(path):
                 raise _Bad("标记格号 %d 不在 1..%d 里" % (frame, count))
             if not 1 <= slot <= 32:
                 raise _Bad("标记格子 slot=%d 不在 1..32 里" % slot)
+            if mode == 2 and slot != (frame if frame <= 4
+                                      else frame + 12):
+                raise _Bad("尼康 8 张标记第 %d 张格子 slot=%d，"
+                           "应为 %d——标记和图案对不上，不敢合成"
+                           % (frame, slot,
+                              frame if frame <= 4 else frame + 12))
             if mode == Z6_DIAGONAL_MODE and \
                     slot != DIAGONAL_CELLS[frame - 1]:
                 raise _Bad("Z6 对角 8 张标记第 %d 张格子 slot=%d，"
@@ -315,9 +323,6 @@ def _marked_group(markers):
                         % (fr, len(duplicates[fr]),
                            "、".join(os.path.basename(p)
                                      for p in duplicates[fr])))
-    if mode == 2:
-        problems.append("这是尼康 8 张标记（4 个位置拍两遍降噪），不是 "
-                        "Z6 对角半格 8 张，别按对角位置合成")
     complete = not missing and not duplicates
     files = [m["path"] for m in markers]
     return {
@@ -350,8 +355,9 @@ def unmarked_groups(files, count, offset=0):
     complete=False 并写明只剩几张，不悄悄丢。
 
     组字段和标记组同形，区别：source="unmarked"、order="shooting"
-    （frames 是拍摄序号 1..n，不是尼康格号）、group/mode=None
-    （8 张尤其不能填 mode=2，那是尼康两遍式）、markers 为空列表。
+    （frames 是拍摄序号 1..n，不是尼康格号）、group/mode=None、
+    markers 为空列表。未标记 8 张按现行四格两遍合成；旧对角半格
+    没标记时认不出来，只有带 0x88 标记的旧组才走对角表。
     """
     if not isinstance(count, int) or count <= 0:
         raise ValueError("每组张数要是正整数，收到 %r" % (count,))

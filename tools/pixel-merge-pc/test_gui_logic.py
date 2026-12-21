@@ -94,14 +94,11 @@ miss = group(complete=False, n=3, status="缺第 3 格",
 can, why = gui.validate_group(miss)
 check("缺格拦并说清", not can and "缺第 3 格" in why)
 nikon8 = group(name="DSC_3001–DSC_3008 · 标记 8 张", count=8, mode=2,
-               problems=["这是尼康 8 张标记（4 个位置拍两遍降噪），"
-                         "不是 Z6 对角半格 8 张，别按对角位置合成"],
                start=3001)
-can, why = gui.validate_group(nikon8)
-check("尼康两遍8拦（完整也拦）", not can and "对角" in why)
+check("尼康两遍8可合成", gui.validate_group(nikon8) == (True, ""))
 r = gui.build_rows({"marked": [nikon8], "unmarked": [], "bad": []})[0]
-check("尼康8列表里灰且详情说清", not r["can_merge"]
-      and "不合成" in r["detail"])
+check("尼康8详情说降噪不说插值", r["can_merge"]
+      and "降噪" in r["detail"] and "插值" not in r["detail"])
 diag8 = group(name="DSC_4001–DSC_4008 · 标记 8 张", count=8,
               mode=0x88, start=4001)
 diag8["order"] = "shooting"     # 机内 0x88：frame 就是快门序
@@ -128,12 +125,14 @@ s = gui.summary_text("D:/照片", scan, count=4, offset=2)
 check("混合总结", "标记组 1 组" in s and "未标记 10 张" in s
       and "跳过开头 2 张" in s and "坏文件 1 个" in s)
 
-# ---- 5. 警告归拢：漂移原样、8 张插值不漏不重
+# ---- 5. 警告归拢：漂移原样、旧对角插值不漏不重
 g8 = gui.build_rows({"marked": [], "unmarked": scatter[:8], "bad": []},
                     count=8)[0]["group"]
-w = gui.collect_warnings(g8, {"warnings": ["第 3 张漂移 0.4 像素"]})
-check("8张补插值警告", len(w) == 2 and "漂移" in w[0] and "插值" in w[1])
-w = gui.collect_warnings(g8, {"warnings": ["一半插值，核心已说"]})
+check("四格8不加插值警告", gui.collect_warnings(
+    g8, {"warnings": ["第 3 张漂移 0.4 像素"]}) == ["第 3 张漂移 0.4 像素"])
+w = gui.collect_warnings(diag8, {"warnings": ["第 3 张漂移 0.4 像素"]})
+check("对角8补插值警告", len(w) == 2 and "漂移" in w[0] and "插值" in w[1])
+w = gui.collect_warnings(diag8, {"warnings": ["一半插值，核心已说"]})
 check("核心说了插值不重复", w == ["一半插值，核心已说"])
 check("16张不加插值", gui.collect_warnings(group(count=16, mode=3),
                                             {"warnings": []}) == [])
@@ -162,7 +161,7 @@ check("假核心被调一次/out_dir默认None", len(calls) == 1
       and calls[0][0] is g8 and calls[0][1] is None)
 check("进度日志透传", seen == [("p", 0.5, "读 NEF 4/8"), ("l", "核心日志一行"),
                                 ("p", 1.0, "写 TIFF")])
-check("警告=漂移+插值", len(result["warnings"]) == 2)
+check("警告只剩漂移", len(result["warnings"]) == 1)
 try:
     gui.run_merge(miss, merge_fn=fake_merge)
     raise AssertionError("不完整组进了核心")
@@ -239,7 +238,7 @@ check("核心延迟import", "from z6_core import merge_group" in src
 check("不依赖tkinterdnd2", "tkinterdnd2" not in src.replace(
     "也不依赖\ntkinterdnd2", "").replace("tkinterdnd2；", ""))
 check("诚实文案在", "别指望字面翻倍" in gui.COUNT_NOTES[16]
-      and "一半" in gui.COUNT_NOTES[8] and "降噪" in gui.COUNT_NOTES[32])
+      and "降噪" in gui.COUNT_NOTES[8] and "降噪" in gui.COUNT_NOTES[32])
 
 print("全部 %d 项 PASS：" % len(ok))
 for x in ok:

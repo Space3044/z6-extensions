@@ -37,8 +37,8 @@ COUNT_OPTIONS = (4, 8, 16, 32)
 COUNT_NOTES = {
     4: "4 张：和单张一样大，但每个像素都有真测的红绿蓝，颜色干净、"
        "没摩尔纹。赢的是颜色，不是像素数。",
-    8: "8 张：出 2 倍尺寸，但只有一半的点是真拍到的，另一半是按邻居"
-       "插值补的。比 4 张细节多一截（横竖线条受益最大），不等于 16 张。",
+    8: "8 张：4 个位置拍两遍平均，和单张一样大，颜色干净、噪声更少。"
+       "赢的是降噪，不是像素数；画面里有东西在动会出重影。",
     16: "16 张：2 倍尺寸，每个点都是真拍到的全彩色，零插值。采样是真"
         "2 倍密，但像素本身没变小、镜头也有上限，实际锐度别指望字面翻倍。",
     32: "32 张：16 个位置拍两遍平均，尺寸和 16 张一样，好处是降噪。"
@@ -46,7 +46,7 @@ COUNT_NOTES = {
 }
 
 EIGHT_INTERPOLATION_WARNING = (
-    "8 张对角：2 倍网格里一半是真拍到的点、一半是插值补的，"
+    "旧版 8 张对角：2 倍网格里一半是真拍到的点、一半是插值补的，"
     "细节介于 4 张和 16 张之间，不等于 16 张的真 2 倍采样。")
 
 
@@ -62,27 +62,20 @@ def clamp_offset(offset, n_unmarked):
     return max(0, min(offset, max(0, n_unmarked)))
 
 
-def is_nikon_eight(group):
-    """标记模式 2 = 尼康 8 张（4 个位置拍两遍），不是 Z6 对角半格 8 张。"""
-    return group.get("source") == "marked" and group.get("mode") == 2
+def is_diagonal_eight(group):
+    """旧版对角半格 8 张（标记模式 0x88）。"""
+    return group.get("mode") == 0x88
 
 
 def validate_group(group):
     """这组能不能合成。返回 (能不能, 不能的话一句人话原因)。
 
     不完整（缺格/重复格/尾巴不够张）一律拦：硬拼只会出伪色糊图，
-    还不如说清缺什么。尼康两遍式 8 张也拦——Z6 的对角半格 8 张
-    机内标的是自有模式 0x88，带尼康 8 标记（模式 2）的组按对角
-    位置拼必然是错的。
+    还不如说清缺什么。8 张两种图案靠标记模式分（2 = 四格两遍，
+    0x88 = 旧对角），都拼。
     """
     if not group:
         return False, "先在列表里选一组。"
-    if is_nikon_eight(group):
-        return False, ("这组带的是尼康 8 张标记（4 个位置拍两遍降噪），"
-                       "不是 Z6 的对角半格 8 张，按对角位置拼会拼错，"
-                       "所以不合成。Z6 机内标的对角 8 张是自有模式，"
-                       "列表里直接能选；旧的没标记片在「未标记」"
-                       "那边选 8 张切组。")
     if not group.get("complete"):
         problems = group.get("problems") or [group.get("status") or "不完整"]
         return False, "这组不完整，不能合成：" + "；".join(problems)
@@ -95,7 +88,9 @@ def validate_group(group):
 def pre_merge_notes(group):
     """合成前就该让人知道的事（显示在详情区，不弹窗打扰）。"""
     notes = []
-    if group.get("count") in COUNT_NOTES:
+    if is_diagonal_eight(group):
+        notes.append(EIGHT_INTERPOLATION_WARNING)
+    elif group.get("count") in COUNT_NOTES:
         notes.append(COUNT_NOTES[group["count"]])
     if group.get("source") == "unmarked":
         notes.append("未标记组是按文件名顺序切的：前面要是混了普通照片或"
@@ -133,8 +128,6 @@ def build_rows(scan, count=4, offset=0):
         lines = ["%s　|　%s" % (g.get("name", "?"), g.get("status", ""))]
         lines += ["⚠ " + p for p in problems]
         if not can and why and not problems:
-            lines.append("⚠ " + why)
-        elif is_nikon_eight(g):
             lines.append("⚠ " + why)
         lines += pre_merge_notes(g)
         names = [os.path.basename(p) for p in g.get("files") or []]
@@ -202,10 +195,10 @@ def summary_text(folder, scan, count=4, offset=0):
 
 
 def collect_warnings(group, result):
-    """核心回的警告 + 界面保证不漏的。8 张一半插值这句核心说了就不
-    重复，没说界面补上——不能让用户以为 8 张是真 2 倍。"""
+    """核心回的警告 + 界面保证不漏的。旧对角 8 张一半插值这句
+    核心说了就不重复，没说界面补上。"""
     warnings = [str(w) for w in ((result or {}).get("warnings") or []) if w]
-    if (group or {}).get("count") == 8 and \
+    if is_diagonal_eight(group or {}) and \
             not any("插值" in w for w in warnings):
         warnings.append(EIGHT_INTERPOLATION_WARNING)
     return warnings
