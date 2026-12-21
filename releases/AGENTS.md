@@ -27,7 +27,7 @@ up to 131 checks, first 50 requiring the stock UI gate
 only, to a nominal 13.0 s; WL.LOG first line `LOADER S=NN` is the
 check count in hex, nominal wait (N-1) x 100 ms from the callback.
 Hooks: 70 + 28 data differences. Packages: SLOW v8, SOUND v9,
-GRID v5, JOY v3, PIXEL v55, AF v24, REMOTE v11, LAMP v1, DEMO v4.
+GRID v5, JOY v3, PIXEL v55, AF v25, REMOTE v11, LAMP v1, DEMO v4.
 DEMO is source-only developer material: never include it in a
 release or finished-user bundle, and do not instruct daily users
 to put it on the card; its batch checksum is only for verifying a
@@ -54,23 +54,26 @@ supported. Configs, the calibration table and the log are 8.3
 already and move between cards unchanged; shutter WAVs must be
 exactly SHUTTER\1..5.WAV on either filesystem; the hard-coded
 WL.PATCH malloc-failure fallback is exFAT-only and no release
-contains that file. AF v24 adds wide-area AF (L) detection:
-sixteen photo-only firmware sites (H cave host) feed the stock
-subject engine into wide-area (L), following stock a4, in-box
-subjects only, default OFF and persisted; focus follows the
-in-box subject (three stock area gates -- PDAF window route,
-descriptor subject block, engine mode word -- restored to the
-subject path only for a qualified in-box subject, mode word
-restored before the result message; no qualified subject = stock
-wide-area focus, no hysteresis); wide (S) and video are stock,
-switch off or package absent replays stock at every site.
-Auto capture accepts auto-area or detection-on wide (L)
-(in-box only), with the L box itself as the target area (AF-L). The
+contains that file. AF v25 carries wide-area detection for wide
+(S) and (L) under one switch: sixteen photo-only firmware sites
+(H cave host, photo/video only -- the area criteria live in the
+AF package) feed the stock subject engine into the wide areas,
+following stock a4, in-box subjects only, default OFF and
+persisted; focus follows the in-box subject (the stock area
+gates -- PDAF window route, descriptor subject block, engine
+mode word -- restored to the subject path only for a qualified
+in-box subject, per-area stock parameters, mode word restored
+before the result message; no qualified subject = stock
+wide-area focus, no hysteresis); video is stock, switch off or
+package absent replays stock at every site.
+Auto capture accepts auto-area or detection-on wide (S)/(L)
+(in-box only), with the area box itself as the target area
+(AF-S/AF-L). The
 release AF package carries no probe and writes no card log.
 The live-view grey-frame access moved from the firmware G
 cave into the AF package (same ABI, validation chain and
 motion parameters; stock when the package is absent or
-disarmed; no firmware lv API). Apart from PIXEL, the packages
+disarmed; no firmware lv API). Apart from PIXEL and AF, the packages
 are unchanged apart from the batch stamp.
 NN varies by body, card and boot and guarantees no particular
 wait; loading is not function acceptance, and first use tests one
