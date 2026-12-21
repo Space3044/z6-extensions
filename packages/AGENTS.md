@@ -18,7 +18,7 @@ beyond what package work needs.
 - Current batch `release-8c77cba8` (resident
   `0x237d3fd2`; EG 34,815,510 B, SHA-256
   `8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`).
-  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v55, AF v25,
+  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v57, AF v25,
   REMOTE v11, LAMP v1, DEMO v4 (REMOTE v10 is superseded; do not
   use it). `S=01` in `WL.LOG` means only that a package loaded;
   never tick a function off from the load result alone. Boot wait:
@@ -39,11 +39,12 @@ beyond what package work needs.
   | `SOUND.PATCH` | 6792 | `ca7857940f0f3d23f3ef880a9d6ea271c85fc89f7da07aee6685a209add5915f` |
   | `GRID.PATCH` | 6892 | `4bc2d8d861002833e33f0d120a4e5dbddfbb1a6ff1d189fb010248be93143cc0` |
   | `JOY.PATCH` | 1356 | `8a66c40b1050d032237d8f17e51acb5c76c9469746a82ed51116ec3dede64bb2` |
-  | `PIXEL.PATCH` | 70876 | `40c602ecb34b8349b8a1b7ea7ba9dbb029a18e96bd32a9739eb92832120d4362` |
+  | `PIXEL.PATCH` | 72800 | `7ffa5cce7987aa64f1d84fea2788ce10bedbfe8288ba050e449e9bbaa626aa6f` |
   | `AF.PATCH` | 36668 | `c829f7b35eda222ab2ef580b51c47eaf4f9fe4f103a0b5a015b9937a1e686578` |
   | `REMOTE.PATCH` | 6608 | `63b67345c23db7b714c9df5c79ad7585621c9e66787f04b83f79ad3e310841ca` |
   | `LAMP.PATCH` | 1216 | `0201f4ad3daaafe6effdab95d04901499503c3dd41b436a2e267a6f5f74039b3` |
   | `DEMO.PATCH` | 1744 | `2976e58543260bcc4eea3a94cd3ebd41990c208e61ac0cbb5043f4aefd989110` |
+
 
 - **Compiler sensitivity:** GRID/PIXEL/AF/REMOTE carry compiled C
   blobs; byte-identity of all four was verified
@@ -153,8 +154,8 @@ size, tail size, and SHA-256.
 | `grid/grid_pkg.py` (1191 lines) / `grid/build.py` | GRID v5: merged 画幅与辅助线 page (group 1, six rows), all guide/frame/mask handler logic registered via the firmware grid host, crop-mark menu row + generation-time XMP handler wrapper, C blob build; `GRID.CFG`. Needs clang + ld.lld + nm. |
 | `grid/crop_core.c` (155 lines) / `grid/crop_core.h` (91 lines) | Freestanding C crop-mark core: generation-time guards + 372-byte Adobe `crs:` crop through the stock bounded append, coordinates from the capture record's CropArea rectangle; no file I/O, no task, no card log. Shared by camera blob and host test. |
 | `joy/joy_pkg.py` (293 lines) / `joy/build.py` | JOY v3: input slot 0 remap (menu/playback only); `JOY.CFG`. |
-| `pixel/pixel_pkg.py` (7584 lines) / `pixel/build.py` | PIXEL v55: menu + calibration submenu, arming and full-press interception (input slot 1), series state machine, settings snapshot/restore, HUD banners, calibration and marking orchestration, `PIXEL.CFG` / `PIXELCAL.DAT`. |
-| `pixel/cal_core.c` (2010 lines) / `pixel/cal_core.h` (211 lines) | Freestanding C core, fixed-point, no floating point: in-camera NEF green-subgrid registration + MakerNote marking. Shared by camera blob and host test. |
+| `pixel/pixel_pkg.py` (7600 lines) / `pixel/build.py` | PIXEL v57: menu + calibration submenu, arming and full-press interception (input slot 1), series state machine, settings snapshot/restore, HUD banners, calibration and marking orchestration, `PIXEL.CFG` / `PIXELCAL.DAT`. |
+| `pixel/cal_core.c` (2258 lines) / `pixel/cal_core.h` (224 lines) | Freestanding C core, fixed-point, no floating point: in-camera NEF green-subgrid registration + MakerNote marking. Shared by camera blob and host test. |
 | `pixel/cal_blob_build.py` | Build-time clang + ld.lld compile to a position-independent Thumb blob embedded in the TAIL; source-hash cache in the system temp dir; no prebuilt blob/hex in the repo. |
 | `af/af_pkg.py` (1341 lines) / `af/build.py` | AF v25 glue: group 4 parent (seven rows) + group 5/6 nested subpages, nine choice lists, `AF.CFG`, timer chain 0x1E + worker, C blob build (wide-af host address injected from the manifest; `Z6_AF_WIDEL_PROBE=1` is a test-only probe build, never a release package). |
 | `af/af_features.c` / `af/af_features.h` | AF C scheduler (tick/worker split, HUD arbitration) and interface/state layout. |
@@ -338,8 +339,10 @@ next shot.
   when each photo's metadata is generated, so a ratio changed
   while frames are queued applies to later-generated frames;
   bursts and immediate power-off/card removal keep the mark;
-  together with pixel shift each series frame also carries the
-  crop mark (the PC merger reads RAW samples); the downstream
+  together with pixel shift 4/16 frames also carry the crop
+  mark, while 8/32 switch to a no-XMP directory copy for NX
+  Studio so it does not apply there (the PC merger reads RAW
+  samples either way); the downstream
   packet insertion is unbounded stock code, so an extreme
   IPTC/copyright packet is a real-camera test item, as are
   in-camera rating/NEF processing of a marked file (a stock crd
@@ -360,7 +363,7 @@ next shot.
 - `Z6\JOY.CFG` (8 B, magic `Z6JY`); missing/corrupt = **ON**. OFF or failed
   slot registration = report passed through byte-identical. Absent = stock.
 
-### PIXEL v55
+### PIXEL v57
 
 - 像素变化拍摄 / Pixel shift shooting (150), sub-page: Enable (100),
   像素拍摄张数 / Number of shots (200; 4/8/16/32, default 4),
@@ -369,8 +372,8 @@ next shot.
   rounds force 0),
   Calibration (400). Frames/delay/interval are snapshotted at arming;
   changes while armed or running are ignored.
-- Patterns: 4 = 2x2 whole-pixel grid (colour/moiré, not resolution); 8 = own
-  mode, 4 whole + 4 diagonal half (not Nikon's 4-grid two passes); 16 = 4x4
+- Patterns: 4 = 2x2 whole-pixel grid (colour/moiré, not resolution); 8 =
+  Nikon's layout, the same 4 cells twice in order; 16 = 4x4
   half-pixel, serpentine shutter order; 32 = 16 half-pixel positions in
   Z7II standard order, two passes for noise, not quarter-pixel.
 - Trigger semantics (settled design, aligned with the reference body): switch
@@ -407,14 +410,17 @@ next shot.
   (last returns to origin to measure drift), drift gate 3/16 pixel (drift
   rounds retry without adjusting), 1000 ms settle, two valid rounds and max
   error ≤1/8 pixel to save. Calibration frames are **not** auto-deleted.
-  `Z6\PIXELCAL.DAT` (magic `Z6PC`; v1 112 B region byte-compatible, 72 B
+  `Z6\PIXELCAL.DAT` (magic `Z6PC`; v1 112 B region, byte6 = 8-shot
+  pattern -- 2 = two-pass, anything else drops the 8 bit on load, so a
+  diagonal table shows uncalibrated and never drives the new series;
+  earlier code ignores byte6, so a downgrade must recalibrate 8 -- 72 B
   tail extension when a 32 table exists, a bad extension rejects only the
   extension).
 - Marking: after a fully successful normal series, MakerNote group/
   cell (`0x56`) and mode/slot (`0x5e`) in stock Nikon shape; stock `0x51`
-  preserved byte-identical. 4/16/32 use Nikon modes 1/3/4 (16 serpentine
-  order converted to Nikon cell numbers); **8 uses own mode code `0x88`**,
-  cells [1,2,3,4,9,10,11,12], never impersonating Nikon mode 2. Group number
+  preserved byte-identical. Nikon modes 1/2/3/4 (16 serpentine
+  order converted to Nikon cell numbers; 8 frame 1..8, slot 1..4 then
+  17..20, the Z7II reference values). Group number
   derives from folder number + first-frame filename, not a camera counter.
   Discipline: pre-series DCIM baseline scan (scan failure = shoot anyway,
   unmarked; the callback skips names holding + , ; = [ ] -- legal FAT
@@ -424,6 +430,17 @@ next shot.
   new NEF count must equal frame count exactly; all pre-validation passes
   before writing any file; two-phase append, final 8-byte pointer commit,
   any failure rolls the pointer back — photos remain valid ordinary NEFs.
+  **8/32 second stage** (NX Studio derives repeated-shot noise reduction
+  from XMP through a model table without the Z6): marker committed and
+  verified first, then a tag-700-free IFD0 copy appended at the even EOF
+  (entries and next verbatim, stock EXIF pointer included -- only IFD0 is
+  copied), close/reopen/exact size + old header + marked pointer +
+  byte-identical readback, one 4-byte header commit, final reopen proving
+  header/directory/pointer/both marker tags. No tag 700 = done as-is.
+  Any failure restores every switched header: whole group marked on the
+  stock directory, never half-switched, failure banner. Stock IFD0/XMP
+  stay unreferenced, so in-camera crop marks do not apply to 8/32; 4/16
+  keep the stock directory and their IO is unchanged.
   Calibration/cancel/failure never marked. Marking runs in the background
   with the shutter still held and **no in-progress banner**
   (by design); failure shows a 3 s banner. Not specially handled:
@@ -431,7 +448,7 @@ next shot.
   collision after format;
   RAW+JPEG marks NEF only. **v52** marker IO is chunked
   (16 KB readback pieces, whole-directory reads): 85 file-service
-  calls per file, 2720 for 32; chunking changes only the IO
+  calls per file for the marker stage; chunking changes only the IO
   granularity, not the bytes written, gates or two-stage commit,
   and tests produce byte-identical NEFs.
   Camera benefit depends on per-call RPC cost and may be
@@ -445,10 +462,17 @@ next shot.
   clears immediately**, no completion or marking banner; cancel/failure
   reasons stay 3 s; menu OFF clears silently. Calibration line: preparing →
   round shooting/analysing → writing record → 3 s conclusion. No top-LCD digit codes (by design). Full English string set exists.
-- **No card log** (settled design): PIXEL creates and touches no
-  `PIXEL*.LOG`; old logs on the card are left alone; the RAM buffer dies at
-  power-off. Diagnostics are `WL.LOG` plus the screen; there is no PIXEL
-  log to collect.
+- **No card log** (settled design): the series trace is RAM-only,
+  the binary carries no `.LOG` path, and old logs on the card are
+  left alone. The failure banner text is the pre-existing
+  "not marked: photos OK" for every marking failure; an 8/32
+  directory-stage failure in fact leaves the group marked on the
+  stock directory (PC merge unaffected, NX Studio may refuse) --
+  user-facing text says so, the banner itself was not reworded.
+  NX Studio merges to NEFX, which third parties support per model:
+  Lightroom Classic does not accept Z6 NEFX, so user-facing text
+  must direct users to export 16-bit TIFF from NX Studio first
+  (the PC tool writes 16-bit TIFF directly).
 - `Z6\PIXEL.CFG` (8 B, magic `Z6PX`, byte4 switch, byte5 packed
   frames/delay/interval indices; legacy byte5=0 decodes as 4 frames/7 s/0).
   Missing/bad = 4/7 s/0. Switch forced OFF at boot and written back
@@ -774,8 +798,9 @@ Z6_STOCK_EG=/path/eg1620_038000.bi sh tests/run.sh  # Z6_BUILD_DIR unset = ../lo
   not such a designed window; do not "fix" it with delays or
   retries.)
 - Do not loosen the PIXEL calibration drift or save gates, auto-delete
-  calibration frames, mark calibration/cancelled/failed frames, impersonate
-  Nikon 8-shot mode 2, or write a card log from PIXEL.
+  calibration frames, mark calibration/cancelled/failed frames, carry
+  a diagonal 8 table into the two-pass series, switch a directory
+  before its copy reads back identical, or write a series card log.
 - Do not reintroduce the direct-release busy-byte criterion on simulated-key
   paths, bare low-level Bluetooth advertising calls, an AF card log, a
   trap half-press start, or remote B/interval/delay; do not use or restamp

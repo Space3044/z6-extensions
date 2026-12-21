@@ -118,6 +118,9 @@ typedef struct CalWs {
         u32 note_off, note_len;   /* stock note */
         u32 start;       /* append offset (even) */
         int committed;   /* pointer now points at new note */
+        u32 root;        /* stock IFD0 offset (TIFF header +4) */
+        u32 nx_root;     /* appended no-XMP IFD0, 8/32 only */
+        int nx_state;    /* 0 stock dir, 1 switched, 2 no XMP */
     } mark[32];
 } CalWs;
 
@@ -187,25 +190,35 @@ int cal_run(const CalOps *ops, CalWs *ws);
  * appended bytes, and only then rewrites the 8-byte
  * EXIF MakerNote count/offset (Z7II two-stage shape).
  * Stock 0x51 is kept byte for byte; only 0x56 (group +
- * frame) and 0x5e (mode + slot) are added.  Modes:
- * 4/16/32 = Nikon 1/3/4 with true grid cells (16 snake
- * converted); our diagonal 8 is NOT Nikon mode 2
- * (4 cells twice) -- it writes private mode 0x88,
- * frame = shutter order 1..8, slot = the true cells
- * 1,2,3,4,9,10,11,12, which our PC merge recognises
- * and a Nikon-mode reader cannot mistake for mode 2.
- * XMP is left alone (the Z7II tag-700 directory copy
- * was an NX Studio model-table workaround; these
- * markers are for our own software, and hiding the
- * in-camera XMP would lose real data).  Any failure
- * stops the group and rolls committed pointers back
- * to the stock note; appended tails stay as orphans.
+ * frame) and 0x5e (mode + slot) are added.  Modes are
+ * Nikon's 1/2/3/4 with true grid cells (16 snake
+ * converted; 8 = the 4 whole-pixel cells shot twice,
+ * frame 1..8, slot 1..4 then 17..20, the Z7II
+ * reference values).  8/32 then get a second, separate
+ * stage (NX Studio derives 8/32 noise reduction from
+ * XMP through a model table the Z6 is not in): with
+ * the marker already committed and verified, an IFD0
+ * copy without tag 700 is appended at EOF, read back
+ * byte for byte, and only then the 4-byte TIFF header
+ * pointer is switched to it -- the copy still points
+ * at the stock EXIF, so RAW/EXIF/marker bytes never
+ * move, and the stock IFD0 and XMP stay in the file
+ * unreferenced (in-camera crop marks in that XMP no
+ * longer apply to 8/32).  4/16 keep the stock
+ * directory.  A marker failure stops the group and
+ * rolls committed note pointers back; a directory
+ * failure restores every switched header and leaves
+ * the whole group marked with the stock directory
+ * (valid photos, PC merge unaffected) -- never a
+ * half-switched group.  Appended tails stay as
+ * orphans either way.  No card log is written (the
+ * trace is RAM-only).
  * v52: IO chunking only -- directories read whole and
  * the appended-note readback in 16KB pieces through a
  * fixed scratch after the note copy (same gates, same
  * byte-for-byte range, same order; details and the
  * arena arithmetic in cal_core.c).
  * Returns 1 = whole group marked, 0 = nothing marked
- * (or rolled back; the log says which). */
+ * (or rolled back; the RAM trace says which). */
 int nef_mark_baseline(const CalOps *ops, CalWs *ws);
 int nef_mark_series(const CalOps *ops, CalWs *ws, int count);

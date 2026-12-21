@@ -65,9 +65,10 @@ def make_frames(scene, offsets, add=None):
     return frames
 
 
-def truth(scene, count):
-    """该档输出矩形对应的真值（PATTERNS §5.3/§6.2，4 张只取偶偶点）。"""
-    if count == 4:
+def truth(scene, count, diagonal=False):
+    """该档输出矩形对应的真值（PATTERNS §5.3/§6.2；4 与四格
+    两遍 8 只取偶偶点，对角 8 是剥圈后的 2 倍矩形）。"""
+    if count == 4 or (count == 8 and not diagonal):
         us = np.arange(2, 2 * W - 1, 2)
         vs = np.arange(0, 2 * H - 3, 2)
     elif count == 8:
@@ -91,7 +92,11 @@ def main():
     print("位置表抽查（对 PATTERNS 表）")
     check("4 拍摄序", core.offsets_for(4, "shooting")
           == [(0, 0), (2, 0), (2, -2), (0, -2)])
-    check("8 对角帧5-8", core.offsets_for(8, "shooting")[4:]
+    check("8 四格两遍", core.offsets_for(8, "shooting")
+          == [(0, 0), (2, 0), (2, -2), (0, -2)] * 2
+          == core.offsets_for(8, "nikon-frame"))
+    check("旧对角 0x88 帧5-8",
+          core.offsets_for(8, "shooting", mode=0x88)[4:]
           == [(1, -1), (3, -1), (3, -3), (1, -3)])
     check("16 蛇形帧5-8 往回走", core.offsets_for(16, "shooting")[4:8]
           == [(3, -1), (2, -1), (1, -1), (0, -1)])
@@ -105,16 +110,14 @@ def main():
           == core.offsets_for(32, "shooting")[16:])
     check("frames 子集按编号取",
           core.offsets_for(16, "nikon-frame", [13, 1]) == [(0, -1), (0, 0)])
-    try:
-        core.offsets_for(8, "nikon-frame")
-        raise AssertionError("尼康 8 张没被拒绝")
-    except ValueError as e:
-        check("尼康 8 张人话拒绝", "不是 Z6 对角" in str(e))
+    check("尼康 8 frame5-8 = 格1-4",
+          core.offsets_for(8, "nikon-frame", [5, 6, 7, 8])
+          == [(0, 0), (2, 0), (2, -2), (0, -2)])
 
     print("随机场景（最狠：插值/错位一格都藏不住）")
-    expect_size = {4: (W - 1, H - 1), 8: (2 * W - 4, 2 * H - 4),
+    expect_size = {4: (W - 1, H - 1), 8: (W - 1, H - 1),
                    16: (2 * W - 2, 2 * H - 2), 32: (2 * W - 2, 2 * H - 2)}
-    for count in (4, 16, 32):
+    for count in (4, 8, 16, 32):
         offs = core.offsets_for(count, "shooting")
         out = core.reconstruct(iter(make_frames(scene, offs)), COLORS,
                                offs, count, DESC)
@@ -136,15 +139,23 @@ def main():
     check("32 两遍真平均（第二遍+0.2 -> +0.1）", err < 1e-6,
           "max|err|=%.3g" % err)
 
-    # 8 张：实测点必须分毫不差，缺点在随机场景上必然错（这正是
-    # 「一半插值」要明说的原因），只断言实测点和尺寸
-    offs = core.offsets_for(8, "shooting")
+    # 四格 8 两遍平均：第二遍 +0.2 -> 真值 +0.1
+    offs = core.offsets_for(8, "nikon-frame")
+    out = core.reconstruct(
+        iter(make_frames(scene, offs, add=[0] * 4 + [0.2] * 4)),
+        COLORS, offs, 8, DESC)
+    want, _, _ = truth(scene, 8)
+    err = float(np.abs(out - (want + np.float32(0.1))).max())
+    check("8 四格两遍真平均", err < 1e-6, "max|err|=%.3g" % err)
+
+    # 旧对角 8：实测点必须分毫不差，缺点在随机场景上必然错
+    offs = core.offsets_for(8, "shooting", mode=0x88)
     out = core.reconstruct(iter(make_frames(scene, offs)), COLORS,
                            offs, 8, DESC)
-    want, us, vs = truth(scene, 8)
+    want, us, vs = truth(scene, 8, diagonal=True)
     measured = (us[None, :] % 2) == (vs[:, None] % 2)
-    check("8 张尺寸 (2W-4)x(2H-4)",
-          (out.shape[1], out.shape[0]) == expect_size[8],
+    check("对角 8 尺寸 (2W-4)x(2H-4)",
+          (out.shape[1], out.shape[0]) == (2 * W - 4, 2 * H - 4),
           "%dx%d" % (out.shape[1], out.shape[0]))
     check("8 张实测点恰好一半",
           abs(measured.mean() - 0.5) < 0.02, "%.3f" % measured.mean())
@@ -155,7 +166,7 @@ def main():
     sm = smooth_scene()
     out = core.reconstruct(iter(make_frames(sm, offs)), COLORS,
                            offs, 8, DESC)
-    want, us, vs = truth(sm, 8)
+    want, us, vs = truth(sm, 8, diagonal=True)
     measured = (us[None, :] % 2) == (vs[:, None] % 2)
     e = np.abs(out - want)
     check("平滑场景实测点误差 0", float(e[measured].max()) == 0.0)
@@ -169,7 +180,7 @@ def main():
                       (V_MAX - V_MIN + 1, 1, 3)).astype(np.float32)
     out = core.reconstruct(iter(make_frames(stripes, offs)), COLORS,
                            offs, 8, DESC)
-    want, us, vs = truth(stripes, 8)
+    want, us, vs = truth(stripes, 8, diagonal=True)
     measured = (us[None, :] % 2) == (vs[:, None] % 2)
     adaptive = float(np.abs(out - want)[~measured].mean())
     # 四邻平均的缺点误差解析算：竖条纹里上=下=真值，误差=|(L+R)/2-真值|/2
@@ -245,10 +256,6 @@ def main():
 
     print("merge_group 把关（不碰真文件就该拒的）")
     for name, group, needle in (
-            ("尼康 8 标记组", {"count": 8, "mode": 2, "order": "nikon-frame",
-                               "files": ["x%d.NEF" % i for i in range(8)],
-                               "complete": True,
-                               "problems": ["尼康 8"]}, "不是 Z6 对角"),
             ("缺格组", {"count": 16, "order": "nikon-frame",
                         "files": ["x.NEF"] * 15, "complete": False,
                         "problems": ["缺第 7 格"]}, "缺第 7 格"),

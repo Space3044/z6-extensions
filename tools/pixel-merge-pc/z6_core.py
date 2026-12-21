@@ -9,9 +9,9 @@
 
 四档诚实版：
   4 张  同分辨率，每点实测 1 红 2 绿 1 蓝，零去马赛克。
-  8 张  Z6 自有对角半格。2 倍网格只有棋盘格一半是实测（每个实测点全
-        RGB），另一半靠四邻方向自适应插值。输出是 2 倍尺寸，但一半
-        是插值的，有效分辨率在 4 张和 16 张之间，不是「小 16 张」。
+  8 张  尼康四格两遍：同分辨率，每点 2 红 4 绿 2 蓝两遍平均降噪，
+        颜色同 4 张、噪声更少，不增加像素数。旧版带 0x88 标记的
+        对角半格组仍认：2 倍网格一半实测、一半四邻插值，标明。
   16 张 2 倍网格每点实测 1 红 2 绿 1 蓝，零插值、零去马赛克。
   32 张 16 格拍两遍平均，分辨率同 16，静止场景噪声约少 √2；画面
         动过的地方两遍平均就是重影，v1 不做运动检测。
@@ -30,9 +30,9 @@ TIFF（sRGB + ICC）装的是同一份像素，修图软件都认，颜色所见
 顺序语义（和 z6_groups.py 对齐，绝不能混）：
   order="shooting"     files 是拍摄次序。16 张拍摄是蛇形。
   order="nikon-frame"  files 按尼康格号排。16 张格号序 != 蛇形；
-  机内标记的对角 8 张（模式 0x88）分组端给的是 shooting，直接能拼；
-                       32 张格号 = 快门序（标准序两遍）；4 张两者相同。
-  尼康 8 张标记（mode=2，4 个位置拍两遍）不是 Z6 对角 8 张，明确拒绝。
+  旧对角 8 张（模式 0x88）分组端给的是 shooting，靠 mode 分表；
+                       32 张格号 = 快门序（标准序两遍）；4/8 两者同序。
+  未标记 8 张按现行四格两遍；旧对角没标记认不出来，不猜。
 
 位移复测只警告、不改归位：用内嵌预览相位相关 + 梯度精修测每帧相对
 首帧的画面位移，和理想值比，偏差 >0.25 原像素就列帧号警告。测不准
@@ -70,8 +70,7 @@ __all__ = ["merge_group", "offsets_for", "reconstruct"]
 # 拍摄序（快门序），PATTERNS §2/§3/§4.1/§4.2：
 _SHOOTING = {
     4: [(0, 0), (2, 0), (2, -2), (0, -2)],
-    8: [(0, 0), (2, 0), (2, -2), (0, -2),
-        (1, -1), (3, -1), (3, -3), (1, -3)],
+    8: [(0, 0), (2, 0), (2, -2), (0, -2)] * 2,
     # 16 蛇形：cy=0 行 cx 0->1.5，cy=.5 行 1.5->0，cy=1 行 0->1.5，
     # cy=1.5 行 1.5->0
     16: [(0, 0), (1, 0), (2, 0), (3, 0),
@@ -87,10 +86,15 @@ _GRID16 = [(0, 0), (2, 0), (2, -2), (0, -2),      # 格 1-4   原网格
            (0, -1), (2, -1), (2, -3), (0, -3)]    # 格 13-16 上下半点
 _SHOOTING[32] = _GRID16 + _GRID16    # 32 快门序 = 标准序两遍 = 格号序
 
+# 旧版对角半格 8 张（标记模式 0x88 才走这张表）
+_DIAGONAL8 = [(0, 0), (2, 0), (2, -2), (0, -2),
+              (1, -1), (3, -1), (3, -3), (1, -3)]
+DIAGONAL_MODE = 0x88
+
 COUNTS = (4, 8, 16, 32)
 
 
-def offsets_for(count, order, frames=None):
+def offsets_for(count, order, frames=None, mode=None):
     """每张文件在 2 倍网格上的归位偏移 (a,b)，与 files 一一对应。
 
     a=2cx、b=-2cy（cx,cy 是固件命令位置，单位原像素）；样本落在
@@ -102,35 +106,33 @@ def offsets_for(count, order, frames=None):
     frames  与 files 对应的编号列表：shooting 时是拍摄序号，
             nikon-frame 时是格号。省略 = 1..count。
 
-    尼康 8 张（4 位置两遍）没有对角位置表，order="nikon-frame" 的
-    8 张直接 ValueError 人话拒绝，绝不拿对角表硬套。
+    mode    标记模式；只有 0x88（旧对角半格）改变 8 张的表，
+            其余/未标记 8 张都是尼康四格两遍。
     """
     if count not in COUNTS:
         raise ValueError("张数只认 4/8/16/32，收到 %r" % (count,))
     if order not in ("shooting", "nikon-frame"):
         raise ValueError("顺序只认 shooting（拍摄次序）或 nikon-frame"
                          "（尼康格号序），收到 %r" % (order,))
-    if count == 8 and order == "nikon-frame":
-        raise ValueError(
-            "这是尼康 8 张标记（4 个位置拍两遍降噪），不是 Z6 对角半格 "
-            "8 张。按对角位置合成只会拼糊，所以拒绝。Z6 机内标的对角 "
-            "8 张是模式 0x88、拍摄序，不会走到这里；没标记的旧片 "
-            "按未标记 8 张一组选就行")
     if frames is None:
         frames = list(range(1, count + 1))
     frames = list(frames)
     for f in frames:
         if not isinstance(f, (int, np.integer)) or not 1 <= int(f) <= count:
             raise ValueError("编号 %r 不在 1..%d 里" % (f, count))
+    if count == 8 and mode == DIAGONAL_MODE:
+        return [_DIAGONAL8[int(f) - 1] for f in frames]
     if order == "shooting":
         table = _SHOOTING[count]
         return [table[int(f) - 1] for f in frames]
+    if count == 8:      # frame 5..8 = 格 1..4 第二遍
+        return [_GRID16[(int(f) - 1) % 4] for f in frames]
     # 尼康格号：4/16 直接查格子表，32 的 17..32 是第二遍同格
     return [_GRID16[(int(f) - 1) % 16] for f in frames]
 
 
 # ---------------------------------------------------------------- 裁切/计数
-def _grid(count, w, h):
+def _grid(count, w, h, diagonal=False):
     """累加器覆盖的 2 倍网格矩形 (U0,U1,V0,V1,step)，端点都含。
 
     16/32：PATTERNS §5.3 的精确公共裁切，尺寸 (2W-2)x(2H-2)，
@@ -138,9 +140,9 @@ def _grid(count, w, h):
     8：    先按 16 的矩形累加（实测点在里面全是完整的），插值完再
            剥掉外圈一层半像素，得到 §6.2 的 (2W-4)x(2H-4)——这样
            每个缺点的四邻都齐全，零边缘特例。
-    4：    只取偶偶点（step=2），(W-1)x(H-1)，和旧 4 张工具同一裁切。
+    4 和四格两遍 8：只取偶偶点（step=2），(W-1)x(H-1)。
     """
-    if count == 4:
+    if count == 4 or (count == 8 and not diagonal):
         return 2, 2 * w - 2, 0, 2 * h - 4, 2
     return 2, 2 * w - 1, -1, 2 * h - 4, 1
 
@@ -172,15 +174,15 @@ def _check_periodic(colors):
                                  "这个工具只做 Z6 的拜耳")
 
 
-def _expected(count, u, v):
-    if count == 32:
-        return (2, 4, 2)
+def _expected(count, u, v, diagonal=False):
+    if count == 32 or (count == 8 and not diagonal):
+        return (2, 4, 2)          # 两遍平均
     if count == 8 and (u % 2) != (v % 2):
         return (0, 0, 0)          # 棋盘格缺点，靠插值
     return (1, 2, 1)
 
 
-def _verify_counts(count, w, h, offsets, cmap):
+def _verify_counts(count, w, h, offsets, cmap, diagonal=False):
     """断言每点样本计数，不建全图计数数组。
 
     计数只取决于 (U,V) 的奇偶/模 4 类和离边缘多远，所以查遍
@@ -188,7 +190,7 @@ def _verify_counts(count, w, h, offsets, cmap):
     和所有边缘情形都覆盖了（内点和中间代表点同类同计数）。
     不对就报错，不糊弄——计数不对说明位置表/裁切/张数对不上。
     """
-    u0, u1, v0, v1, step = _grid(count, w, h)
+    u0, u1, v0, v1, step = _grid(count, w, h, diagonal)
 
     def reps(lo, hi):
         n = (hi - lo) // step + 1
@@ -205,11 +207,12 @@ def _verify_counts(count, w, h, offsets, cmap):
                 i, j = (u - a) // 2, (v - b) // 2
                 if 0 <= i < w and 0 <= j < h:
                     cnt[cmap[(j % 2, i % 2)]] += 1
-            if tuple(cnt) != _expected(count, u, v):
+            if tuple(cnt) != _expected(count, u, v, diagonal):
                 raise ValueError(
                     "样本计数不对：%d 张在网格点 (U=%d,V=%d) 收到红绿蓝 "
                     "%s，应为 %s。位置表、张数或拜耳排列对不上，停下不拼糊"
-                    % (count, u, v, tuple(cnt), _expected(count, u, v)))
+                    % (count, u, v, tuple(cnt),
+                         _expected(count, u, v, diagonal)))
 
 
 # ---------------------------------------------------------------- 重建
@@ -232,8 +235,12 @@ def reconstruct(frame_iter, colors, offsets, count, color_desc="RGBG",
         raise ValueError("传感器尺寸 %dx%d 太小" % (w, h))
     _check_periodic(colors)
     cmap = _chan_map(colors, color_desc)
-    _verify_counts(count, w, h, offsets, cmap)
-    u0, u1, v0, v1, step = _grid(count, w, h)
+    # 8 张哪种图案由位置表本身定：有半像素偏移 = 旧对角，
+    # 全是偶数 = 四格两遍。两张表不可能混。
+    diagonal = count == 8 and any(a % 2 or b % 2
+                                  for a, b in offsets)
+    _verify_counts(count, w, h, offsets, cmap, diagonal)
+    u0, u1, v0, v1, step = _grid(count, w, h, diagonal)
     acc = np.zeros(((v1 - v0) // step + 1, (u1 - u0) // step + 1, 3),
                    dtype=np.float32)
     stride = 4 // step      # 传感器隔 2 像素 = 输出隔 4/step 格
@@ -264,13 +271,15 @@ def reconstruct(frame_iter, colors, offsets, count, color_desc="RGBG",
         if on_frame:
             on_frame(k + 1, n)
 
-    # 平均：16/4/8 两绿取平均；32 红蓝两遍平均、四绿平均。
-    # 8 张缺点此时是 0，整图除不影响。
-    for ch, d in enumerate((2, 4, 2) if count == 32 else (1, 2, 1)):
+    # 平均：两遍的（32/四格 8）红蓝除 2、四绿除 4；其余两绿
+    # 取平均。对角 8 缺点此时是 0，整图除不影响。
+    for ch, d in enumerate((2, 4, 2) if count == 32
+                           or (count == 8 and not diagonal)
+                           else (1, 2, 1)):
         if d > 1:
             acc[..., ch] *= np.float32(1.0 / d)
 
-    if count == 8:
+    if diagonal:
         _interpolate_8(acc, on_interpolate)
         acc = acc[1:-1, 1:-1]     # 剥外圈 -> (2W-4)x(2H-4)，见 _grid
     return acc
@@ -662,7 +671,7 @@ def merge_group(group, out_dir=None, progress=None, log=None):
     """合成一组（z6_groups.py 的组 dict），写 16 位 TIFF + JPEG + 日志。
 
     group     至少要有 count / files / order，frames 缺省 1..count；
-              mode=2（尼康 8 张）和不完整组人话拒绝（ValueError）。
+              mode=0x88 走旧对角表；不完整组人话拒绝（ValueError）。
     out_dir   输出目录，缺省 = NEF 同目录。文件名 = 首帧 stem +
               "-pixel<张数>"，绝不覆盖原片（和输入同名直接报错）。
     progress  progress(fraction 0..1, text)，按真实完成量报：
@@ -691,12 +700,6 @@ def merge_group(group, out_dir=None, progress=None, log=None):
     frames = group.get("frames")
     problems = list(group.get("problems") or [])
 
-    if group.get("mode") == 2 or (count == 8 and order == "nikon-frame"):
-        raise ValueError(
-            "这是尼康 8 张标记（4 个位置拍两遍降噪），不是 Z6 对角半格 "
-            "8 张。按对角位置合成只会拼糊，所以拒绝。Z6 机内标的对角 "
-            "8 张是模式 0x88、拍摄序，不会走到这里；没标记的旧片 "
-            "按未标记 8 张一组选就行")
     if count not in COUNTS:
         raise ValueError("张数只认 4/8/16/32，这组是 %r" % (count,))
     if len(files) != count or group.get("complete") is False:
@@ -707,7 +710,9 @@ def merge_group(group, out_dir=None, progress=None, log=None):
             list(range(1, count + 1)):
         raise ValueError("编号 %s 不是 1..%d 各一张（缺格或重复），"
                          "合成前先把组弄对" % (list(frames), count))
-    offsets = offsets_for(count, order, frames)
+    offsets = offsets_for(count, order, frames,
+                          mode=group.get("mode"))
+    diagonal = count == 8 and group.get("mode") == DIAGONAL_MODE
 
     out_dir = os.path.abspath(out_dir or os.path.dirname(
         os.path.abspath(files[0])))
@@ -720,10 +725,12 @@ def merge_group(group, out_dir=None, progress=None, log=None):
         raise ValueError("输出文件名和原片撞了，拒绝覆盖原片：%s" % base)
 
     warnings = []
-    if count == 8:
-        warnings.append("8 张对角半格：2 倍网格一半是实测、一半是插值的"
-                        "（四邻方向自适应）。比 4 张细节多一截、横竖线条"
-                        "受益最大，但不等于 16 张的干净 2 倍")
+    if diagonal:
+        warnings.append("旧版 8 张对角半格：2 倍网格一半是实测、一半是"
+                        "插值的（四邻方向自适应），不等于 16 张的干净 2 倍")
+    elif count == 8:
+        warnings.append("8 张是 4 个位置拍两遍平均：同分辨率降噪，"
+                        "画面动过的地方会重影，不做运动检测")
     if count == 32:
         warnings.append("32 张是 16 格拍两遍平均：静止场景降噪，画面动过"
                         "的地方（云、水、人）会重影，v1 不做运动检测")
@@ -773,7 +780,8 @@ def merge_group(group, out_dir=None, progress=None, log=None):
         del colors
         say("重建完成 %dx%d（%s）" % (img.shape[1], img.shape[0], {
             4: "同分辨率，每点 1红2绿1蓝实测",
-            8: "2 倍网格，一半实测一半插值",
+            8: ("2 倍网格，一半实测一半插值" if diagonal
+                else "同分辨率，每点 2红4绿2蓝两遍平均"),
             16: "2 倍网格，每点 1红2绿1蓝实测，零插值",
             32: "2 倍网格，每点 2红4绿2蓝两遍平均，零插值"}[count]))
 

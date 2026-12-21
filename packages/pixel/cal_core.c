@@ -903,9 +903,17 @@ static void ui_set(const CalOps *ops, int code) {
     log_s(ops, "\n");
     if (ops->ui) ops->ui(ops->io.ctx, code);
 }
-/* PIXELCAL.DAT v1 region (112B, byte-for-byte the v42
- * format): 'Z6PC' ver1 valid_mask(bits0-2 only) rsvd,
+/* PIXELCAL.DAT v1 region (112B, the v42 format plus
+ * one byte): 'Z6PC' ver1 valid_mask(bits0-2 only)
+ * byte6 = 8-shot pattern (2 = Nikon 4 cells twice;
+ * 0/anything else = the retired diagonal table, whose
+ * bit is dropped on load so it can never drive the
+ * two-pass series -- the menu shows 8 uncalibrated
+ * and recalibration walks the new cells) rsvd,
  * 3x32B tables, zero pad, crc16 BE over 0..109.
+ * Pre-v56 code ignores byte6, so downgrading PIXEL
+ * with a two-pass 8 table on the card would misread
+ * it as diagonal; recalibrate 8 after a downgrade.
  * v43 tail extension ONLY (72B at 112, present iff a
  * 32-shot table exists): 'Z6P2', ext_mask (bit3 only),
  * rsvd 0, 64B 32-shot table, crc16 BE over 112..181.
@@ -939,6 +947,8 @@ static void table_load(const CalOps *ops, CalWs *ws) {
         ((ws->file_buf[CALFILE_LEN - 2] << 8) |
          ws->file_buf[CALFILE_LEN - 1])) return;
     mask = ws->file_buf[5] & 7;
+    if (ws->file_buf[6] != 2)
+        mask &= ~2;          /* diagonal 8 table: retired */
     for (i = 0; i < 96; i++) {
         u8 v = ws->file_buf[8 + i];
         if (v > 80) return;
@@ -973,6 +983,7 @@ static int table_save(const CalOps *ops, CalWs *ws) {
     ws->file_buf[2] = 'P'; ws->file_buf[3] = 'C';
     ws->file_buf[4] = 1;
     ws->file_buf[5] = (u8)(ws->valid_mask & 7);
+    ws->file_buf[6] = 2;     /* 8 = Nikon 4 cells twice */
     for (i = 0; i < 96; i++)
         ws->file_buf[8 + i] = ws->tables[i >> 5][i & 31];
     crc = crc16(ws->file_buf, CALFILE_LEN - 2);
@@ -1478,7 +1489,7 @@ int cal_run(const CalOps *ops, CalWs *ws) {
  * call count, so the gain is whatever per-call
  * overhead the card service has, not bandwidth. */
 #define MARK_ALLOC (MARK_BUF + MARK_CHUNK)
-/* why codes, logged: 1 open 2 size 3 layout 4 read
+/* why codes (RAM trace): 1 open 2 size 3 layout 4 read
  * 5 append 6 reopen-verify 7 commit 8 close */
 static u16 g16(const u8 *p) { return (u16)(p[0] | (p[1] << 8)); }
 static u32 g32(const u8 *p) {
@@ -1547,6 +1558,28 @@ static int mk_find(const CalOps *ops, int fd, u32 off,
         }
     }
     return 0;
+}
+/* Whole IFD (count + entries + next) into buf, same
+ * gates as mk_find (1..128 entries, inside the file).
+ * Returns its byte length, 0 = bad/unreadable. */
+static u32 mk_dir_read(const CalOps *ops, int fd, u32 off,
+                       u32 size, u8 *buf) {
+    int n;
+    if (off < 8 || off + 2 > size ||
+        mk_read(ops, fd, off, buf, 2))
+        return 0;
+    n = g16(buf);
+    if (n < 1 || n > 128 || off + 2 + (u32)n * 12 + 4 > size)
+        return 0;
+    if (mk_read(ops, fd, off + 2, buf + 2, (u32)n * 12 + 4))
+        return 0;
+    return 2 + (u32)n * 12 + 4;
+}
+static int mk_dir_xmp(const u8 *dir) {
+    int i, n = g16(dir), c = 0;
+    for (i = 0; i < n; i++)
+        if (g16(dir + 2 + i * 12) == 700) c++;
+    return c;
 }
 /* Validate a MakerNote copy in buf (see gates above).
  * 0 ok, else subreason: 1 header 2 directory 3 tags
@@ -1678,7 +1711,7 @@ static u32 mk_expand(u8 *b, u32 len, u32 group, int frame,
 /* Prevalidate frame i: nothing is written.  0 ok, else
  * why (subreason in *sub for layout). */
 static int mk_plan(const CalOps *ops, CalWs *ws, int i,
-                   u8 *buf, int *sub) {
+                   u8 *buf, int *sub, int compat) {
     const CalRecord *r = &ws->current[ws->new_idx[i]];
     u8 hdr[8], e[12];
     u32 at, exif;
@@ -1686,6 +1719,8 @@ static int mk_plan(const CalOps *ops, CalWs *ws, int i,
     u32 end, prev;
     *sub = 0;
     ws->mark[i].committed = 0;
+    ws->mark[i].nx_state = 0;
+    ws->mark[i].nx_root = 0;
     if (r->size_hi || r->size_lo < 4096 ||
         r->size_lo > 0x7e000000u)
         return 2;
@@ -1701,11 +1736,22 @@ static int mk_plan(const CalOps *ops, CalWs *ws, int i,
     if (mk_read(ops, fd, 0, hdr, 8)) { why = 4; goto out; }
     if (hdr[0] != 'I' || hdr[1] != 'I' || g16(hdr + 2) != 42)
         goto out;
-    if (mk_find(ops, fd, g32(hdr + 4), r->size_lo, 0x8769,
-                e, &at, buf + MARK_BUF) != 1 ||
+    ws->mark[i].root = g32(hdr + 4);
+    if (mk_find(ops, fd, ws->mark[i].root, r->size_lo,
+                0x8769, e, &at, buf + MARK_BUF) != 1 ||
         g16(e + 2) != 4 || g32(e + 4) != 1)
         goto out;
     exif = g32(e + 8);
+    /* 8/32: prove now, before any file is written, that
+     * the no-XMP IFD0 copy can be built (whole directory
+     * readable, at least the EXIF entry survives dropping
+     * tag 700).  4/16 never pay this read. */
+    if (compat) {
+        u32 dl = mk_dir_read(ops, fd, ws->mark[i].root,
+                             r->size_lo, buf);
+        if (!dl || g16(buf) - mk_dir_xmp(buf) < 1)
+            goto out;
+    }
     if (mk_find(ops, fd, exif, r->size_lo, 0x927C, e, &at,
                 buf + MARK_BUF) != 1)
         goto out;
@@ -1859,6 +1905,167 @@ static int mk_rollback(const CalOps *ops, CalWs *ws, int i) {
         ws->mark[i].committed = 0;
     return ok;
 }
+/* ---- v56 8/32 NX Studio directory stage ----
+ * Why: NX Studio derives 8/32 (repeated-shot) noise
+ * reduction from the XMP packet through a model table
+ * the Z6 is not in, and refuses the group (16 merges;
+ * the Z7II reference documents the same table).  The
+ * reference appends a tag-700-free IFD0 copy in the
+ * same transaction as its note; here the marker stage
+ * above is already committed and read back, and its
+ * pointer lives in the stock EXIF, so only IFD0 needs
+ * a copy -- and keeping the stages separate means any
+ * failure below leaves a valid marked photo on the
+ * stock directory.  Same discipline as mk_one: build
+ * in memory, append at the even EOF, close, reopen,
+ * exact size + old header + marked note pointer +
+ * appended bytes identical, only then one 4-byte
+ * header write, read back, old value restored on
+ * mismatch; a final reopen proves header, directory,
+ * note pointer and both marker tags before the file
+ * counts as switched.  The stock IFD0, XMP, EXIF, RAW
+ * and marker bytes are never rewritten (the copy's
+ * entries, EXIF pointer included, and its next-IFD
+ * pointer are verbatim), so the switch is reversible
+ * by the same 4 bytes.  No tag 700 = nothing to do.
+ * why: 11 open 12 size/header/pointer 13 layout
+ * 14 read 15 append 16 reopen-verify 17 commit
+ * 18 close 19 final verify. */
+static int mk_root_is(const CalOps *ops, int fd, u32 root) {
+    u8 p[4];
+    return !mk_read(ops, fd, 4, p, 4) && g32(p) == root;
+}
+static int mk_root_write(const CalOps *ops, int fd, u32 root) {
+    u8 p[4];
+    s32(p, root);
+    return !mk_write(ops, fd, 4, p, 4) &&
+           mk_root_is(ops, fd, root);
+}
+static int mk_nx_one(const CalOps *ops, CalWs *ws, int i,
+                     u8 *buf) {
+    u8 *dir = buf + MARK_BUF;        /* stock, then readback */
+    u32 size = ws->mark[i].start + ws->mark[i].note_len +
+               MARK_TOTAL;
+    u32 newlen = ws->mark[i].note_len + MARK_TOTAL;
+    u32 dl, cl = 0, at, j;
+    int fd, n, xmp, k;
+    u8 e[12];
+    fd = ops->open_mode(ops->io.ctx, ws->paths[i], 2);
+    if (fd < 0)
+        return 11;
+    if (ops->io.seek(ops->io.ctx, fd, 0, 2) != (int)size ||
+        !mk_root_is(ops, fd, ws->mark[i].root) ||
+        !mk_ptr_is(ops, fd, ws->mark[i].ptr_at, newlen,
+                   ws->mark[i].start)) {
+        ops->io.close(ops->io.ctx, fd);
+        return 12;
+    }
+    dl = mk_dir_read(ops, fd, ws->mark[i].root, size, dir);
+    if (!dl) {
+        ops->io.close(ops->io.ctx, fd);
+        return 13;
+    }
+    n = g16(dir);
+    xmp = mk_dir_xmp(dir);
+    if (!xmp) {
+        ws->mark[i].nx_state = 2;
+        return ops->io.close(ops->io.ctx, fd) < 0 ? 18 : 0;
+    }
+    if (n - xmp < 1) {
+        ops->io.close(ops->io.ctx, fd);
+        return 13;
+    }
+    s16(buf, (u32)(n - xmp));
+    cl = 2;
+    for (k = 0; k < n; k++) {
+        if (g16(dir + 2 + k * 12) == 700) continue;
+        for (j = 0; j < 12; j++)
+            buf[cl + j] = dir[2 + k * 12 + j];
+        cl += 12;
+    }
+    for (j = 0; j < 4; j++)          /* next IFD, verbatim */
+        buf[cl + j] = dir[dl - 4 + j];
+    cl += 4;
+    ws->mark[i].nx_root = size + (size & 1);
+    buf[cl] = 0;
+    if (((size & 1) && mk_write(ops, fd, size, buf + cl, 1)) ||
+        mk_write(ops, fd, ws->mark[i].nx_root, buf, cl)) {
+        ops->io.close(ops->io.ctx, fd);
+        return 15;
+    }
+    if (ops->io.close(ops->io.ctx, fd) < 0)
+        return 18;
+    fd = ops->open_mode(ops->io.ctx, ws->paths[i], 2);
+    if (fd < 0)
+        return 16;
+    if (ops->io.seek(ops->io.ctx, fd, 0, 2) !=
+            (int)(ws->mark[i].nx_root + cl) ||
+        !mk_root_is(ops, fd, ws->mark[i].root) ||
+        !mk_ptr_is(ops, fd, ws->mark[i].ptr_at, newlen,
+                   ws->mark[i].start) ||
+        mk_read(ops, fd, ws->mark[i].nx_root, dir, cl)) {
+        ops->io.close(ops->io.ctx, fd);
+        return 16;
+    }
+    for (j = 0; j < cl; j++)
+        if (dir[j] != buf[j]) {
+            ops->io.close(ops->io.ctx, fd);
+            return 16;
+        }
+    if (!mk_root_write(ops, fd, ws->mark[i].nx_root)) {
+        mk_root_write(ops, fd, ws->mark[i].root);
+        ops->io.close(ops->io.ctx, fd);
+        return 17;
+    }
+    ws->mark[i].nx_state = 1;
+    if (ops->io.close(ops->io.ctx, fd) < 0)
+        return 18;
+    /* Final proof through the new chain: header, the
+     * directory itself, the marked note pointer, and
+     * both marker tags inside that note. */
+    fd = ops->open_mode(ops->io.ctx, ws->paths[i], 2);
+    if (fd < 0)
+        return 19;
+    if (ops->io.seek(ops->io.ctx, fd, 0, 2) !=
+            (int)(ws->mark[i].nx_root + cl) ||
+        !mk_root_is(ops, fd, ws->mark[i].nx_root) ||
+        mk_read(ops, fd, ws->mark[i].nx_root, dir, cl) ||
+        !mk_ptr_is(ops, fd, ws->mark[i].ptr_at, newlen,
+                   ws->mark[i].start))
+        goto bad;
+    for (j = 0; j < cl; j++)
+        if (dir[j] != buf[j])
+            goto bad;
+    if (mk_find(ops, fd, ws->mark[i].start + 18,
+                ws->mark[i].nx_root + cl, 0x56, e, &at,
+                dir) != 1 ||
+        mk_find(ops, fd, ws->mark[i].start + 18,
+                ws->mark[i].nx_root + cl, 0x5e, e, &at,
+                dir) != 1)
+        goto bad;
+    return ops->io.close(ops->io.ctx, fd) < 0 ? 18 : 0;
+bad:
+    if (mk_root_write(ops, fd, ws->mark[i].root))
+        ws->mark[i].nx_state = 0;
+    ops->io.close(ops->io.ctx, fd);
+    return 19;
+}
+/* Put a switched header back to the stock IFD0.  Only
+ * touches the file if the header is still ours. */
+static int mk_nx_rollback(const CalOps *ops, CalWs *ws, int i) {
+    int fd, ok;
+    fd = ops->open_mode(ops->io.ctx, ws->paths[i], 2);
+    if (fd < 0)
+        return 0;
+    ok = mk_root_is(ops, fd, ws->mark[i].root);
+    if (!ok && mk_root_is(ops, fd, ws->mark[i].nx_root))
+        ok = mk_root_write(ops, fd, ws->mark[i].root);
+    if (ops->io.close(ops->io.ctx, fd) < 0)
+        ok = 0;
+    if (ok)
+        ws->mark[i].nx_state = 0;
+    return ok;
+}
 /* Group id, same derivation as the PC tool: first
  * frame's folder number + file number, low 5 bits 2
  * like the Z7II DCF-derived id.  Equality is all our
@@ -1898,18 +2105,22 @@ int nef_mark_baseline(const CalOps *ops, CalWs *ws) {
     return 1;
 }
 int nef_mark_series(const CalOps *ops, CalWs *ws, int count) {
-    /* 16 snake shutter order -> Nikon cell; 8 diagonal
-     * true cells (frame stays shutter order). */
+    /* 16 snake shutter order -> Nikon cell.  8 is the
+     * Nikon layout itself (Z7II capture.c pixel_target
+     * + pixel_shift_nef_note.h): cells 1..4 shot twice
+     * in order, mode 2, frame 1..8, slot 1..4 then
+     * 17..20 (the second pass in the 32-cell space). */
     static const u8 grid16[16] = {1, 5, 2, 6, 10, 14, 9, 13,
                                   4, 8, 3, 7, 11, 15, 12, 16};
-    static const u8 cells8[8] = {1, 2, 3, 4, 9, 10, 11, 12};
     int i, nnew, mode, sub = 0, why = 0, bad = -1;
+    int compat, nxwhy = 0;
     u32 group;
     u8 *buf;
     if (count != 4 && count != 8 && count != 16 && count != 32)
         return 0;
-    mode = count == 4 ? 1 : count == 8 ? 0x88
+    mode = count == 4 ? 1 : count == 8 ? 2
            : count == 16 ? 3 : 4;
+    compat = count == 8 || count == 32;
     /* The asm scan waits for capture idle first and
      * fails on its bound: still writing = no marking,
      * no invented delay or retry here. */
@@ -1951,13 +2162,13 @@ int nef_mark_series(const CalOps *ops, CalWs *ws, int count) {
     }
     /* Every file proved before any file is written. */
     for (i = 0; i < count && !why; i++) {
-        why = mk_plan(ops, ws, i, buf, &sub);
+        why = mk_plan(ops, ws, i, buf, &sub, compat);
         if (why) bad = i;
     }
     for (i = 0; i < count && !why; i++) {
         int frame = count == 16 ? grid16[i] : i + 1;
         int slot = count == 16 ? grid16[i]
-                   : count == 8 ? cells8[i] : i + 1;
+                   : count == 8 && i >= 4 ? i + 13 : i + 1;
         why = mk_one(ops, ws, i, buf, group, frame, slot, mode);
         if (why) { bad = i; break; }
         log_s(ops, "MARK f=");
@@ -1970,6 +2181,43 @@ int nef_mark_series(const CalOps *ops, CalWs *ws, int count) {
         log_i(ops, slot);
         log_s(ops, " ok\n");
         log_flush(ops);
+    }
+    if (!why && compat) {
+        /* Second stage, whole group already marked: any
+         * failure restores the switched headers and the
+         * group stays marked on the stock directory --
+         * the banner reports it, the photos and the PC
+         * merge are unaffected, NX 8/32 is not. */
+        for (i = 0; i < count; i++) {
+            nxwhy = mk_nx_one(ops, ws, i, buf);
+            log_s(ops, "NXDIR f=");
+            log_i(ops, i);
+            log_s(ops, " why=");
+            log_i(ops, nxwhy);
+            log_s(ops, " state=");
+            log_i(ops, ws->mark[i].nx_state);
+            log_s(ops, "\n");
+            if (nxwhy) { bad = i; break; }
+        }
+        if (nxwhy) {
+            int n = 0, ok = 0;
+            for (i = 0; i < count; i++)
+                if (ws->mark[i].nx_state == 1) {
+                    n++;
+                    ok += mk_nx_rollback(ops, ws, i);
+                }
+            log_s(ops, "NXFAIL f=");
+            log_i(ops, bad);
+            log_s(ops, " why=");
+            log_i(ops, nxwhy);
+            log_s(ops, " restored=");
+            log_i(ops, ok);
+            log_s(ops, "/");
+            log_i(ops, n);
+            log_s(ops, "\n");
+            log_flush(ops);
+            return 0;
+        }
     }
     if (!why) {
         log_s(ops, "MARKEND ok count=");

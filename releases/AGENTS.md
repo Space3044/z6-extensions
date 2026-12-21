@@ -27,7 +27,7 @@ up to 131 checks, first 50 requiring the stock UI gate
 only, to a nominal 13.0 s; WL.LOG first line `LOADER S=NN` is the
 check count in hex, nominal wait (N-1) x 100 ms from the callback.
 Hooks: 70 + 28 data differences. Packages: SLOW v8, SOUND v9,
-GRID v5, JOY v3, PIXEL v55, AF v25, REMOTE v11, LAMP v1, DEMO v4.
+GRID v5, JOY v3, PIXEL v57, AF v25, REMOTE v11, LAMP v1, DEMO v4.
 DEMO is source-only developer material: never include it in a
 release or finished-user bundle, and do not instruct daily users
 to put it on the card; its batch checksum is only for verifying a
@@ -38,10 +38,24 @@ appends the 372-byte Adobe crs crop from the capture record's
 CropArea rectangle -- NEF only, JPEG unmarked, no task or file
 rewrite, bursts and immediate power-off keep it. grid_set is
 INIT-usable via toplcd tl_block. SOUND v9 adds the interval mute
-task; PIXEL v55 unifies cancel (half press ignored before the
-first full press) and skips DCIM names holding + , ; = [ ]
-(legal FAT short-name characters the stock FAT path validator
-refuses). The card scan accepts .PATCH and the FAT 8.3 short
+task; PIXEL v57 (package-only update, same resident, batch
+composition and SHA256SUMS follow v57) unifies cancel (half
+press ignored before the first full press), skips DCIM names
+holding + , ; = [ ] (legal FAT short-name characters the stock
+FAT path validator refuses), shoots 8 as Nikon's layout (the
+4 whole-pixel cells twice, mode 2; the diagonal 8 calibration
+table is dropped on load and 8 must be recalibrated, 4/16/32
+tables unaffected), marks all four counts in Nikon modes, and
+for 8/32 appends a tag-700-free IFD0 copy after the marker is
+committed, switching the TIFF header only after readback
+(NX Studio looks the model up in an XMP noise table without
+the Z6; RAW/EXIF/marker unmoved, stock IFD0 and XMP left
+unreferenced, so in-camera crop marks do not apply to 8/32;
+any failure restores every switched header, group marked on
+the stock directory). No card log. NX Studio output is NEFX,
+which Lightroom Classic does not accept for the Z6: export
+16-bit TIFF from NX Studio first; the PC tool writes TIFF
+directly. The card scan accepts .PATCH and the FAT 8.3 short
 name .PAT and opens the enumerated name (stock FILESVC
 delivers only short names on FAT and rejects long-name paths
 there), so FAT32 and exFAT cards take the same path; identity
