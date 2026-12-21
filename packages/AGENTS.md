@@ -259,7 +259,8 @@ next shot.
   `0x40000` B (~1.37 s), input read capped at 1.25 MiB (`0x140000`).
 - Trigger is firmware-side (passive tap on the stock callback common to all
   three exposure routes; stock callback first, then queue playback). **No
-  silent/electronic/mechanical gating** — mechanical shutter sounds too.
+  silent/electronic/mechanical gating in code** — but the mechanical
+  shutter does not play the custom sound; do not describe it as sounding.
   **No resident suppression of stock beeps**: the audio channel is held only
   during own playback (~0.4 s typical); while a stock beep plays, previews
   yield and exposure sounds are held until the stock state event. There is
@@ -445,8 +446,7 @@ next shot.
   with the shutter still held and **no in-progress banner**
   (by design); failure shows a 3 s banner. Not specially handled:
   dual-card B slot, filename wraparound at 9999, group-number
-  collision after format;
-  RAW+JPEG marks NEF only. **v52** marker IO is chunked
+  collision after format. **v52** marker IO is chunked
   (16 KB readback pieces, whole-directory reads): 85 file-service
   calls per file for the marker stage; chunking changes only the IO
   granularity, not the bytes written, gates or two-stage commit,
@@ -477,9 +477,9 @@ next shot.
   frames/delay/interval indices; legacy byte5=0 decodes as 4 frames/7 s/0).
   Missing/bad = 4/7 s/0. Switch forced OFF at boot and written back
   (settings bits kept); ON arms in RAM only; calibration mode is not
-  persisted. Calibration and marking recognise NEF only, and nothing forces
-  the shooting file format — user-facing text must tell the user to shoot
-  NEF/RAW. No in-camera merge (settled design: too slow in camera); the PC merge tool is
+  persisted. Calibration and series capture force uncompressed
+  14-bit NEF, so user-facing text must not ask the user to set the
+  file format first. No in-camera merge (settled design: too slow in camera); the PC merge tool is
   `../tools/pixel-merge-pc/`, not in this directory. Absent = no row, no full-press interception, stock.
 
 ### AF v25
