@@ -50,7 +50,7 @@ the same change.
   length interval cannot tell an upgrade package from a MAIN-layout
   image: `--allow-modified-firmware` is the operator's assertion of MAIN
   layout, and **upgrade packages still cannot be used**. The current
-  `release-64bbcea1` `EG162080.BIN` (34,815,510 bytes, 1,312,668-byte
+  `release-8c77cba8` `EG162080.BIN` (34,815,510 bytes, 1,312,668-byte
   font tail; same size and layout as the baseline, whose emulator
   boot was observed) is the current input shape for same-batch
   packages from a virtual card with the Simplified Chinese menu. The virtual card
@@ -166,6 +166,7 @@ guest, and shutter settings are not retained across recreation.
 | `scripts/menu_walk.py` | Headless test entry point. `main()` parses arguments; `MenuSession` launches the QEMU binary directly (path taken from `.local/build-manifest.json`). It assists boot over GDB RSP (menu-idle `0x100531BC` and other C 3.80 addresses), injects keys, takes QMP screendump screenshots and `pmemsave` RAM snapshots (`MEM_REGIONS`: `0xC0000000`/`0xC1000000`/`0xC1800000`), parses menu page records, and writes `<label>-record.json`. With `--vcard-img` it sets `Z6_VCARD_IMAGE`, injects the sector stub at the first ready breakpoint, registers the volume function table, and calls the stock mount of `A:`; `--eg-ram` sets `Z6_VCARD_EG_RAM=1`. Depends on upstream `tools/probe.py` (`Remote`, `call_fixture`), `tools/interactive.py` (`QMP`, `ppm_pixels`, `rgb_png`, `KEYS`, and the shared language helpers), and `vcard_stub.py` in the same directory; the root comes from `Z6_QEMU_DIR` or the parent of `scripts/`. Output is written in `scripts/` itself. |
 | `scripts/run_session.py` | Top-level script, no `main()`: arguments are `<label> <port> <timeout> -- <interactive arguments>`. It starts `tools/interactive.py --no-current` at the root, polls `/api/status`, saves `/api/frame`, takes the token from the index page, POSTs one DOWN key, saves the frame and status again, and shuts down with SIGINT. It only verifies that the web UI starts, produces frames, and responds to a key; it does not walk menus or mount the virtual card. Output lands in `scripts/` itself. |
 | `scripts/exfat.py` | Host-side exFAT, subdirectories included. Constants: 240 MiB, 512 B sectors, 32 KiB clusters, one FAT, no MBR. `build_image(path, files)` takes `[(path_on_card, bytes)]` — paths may contain `/` at any depth (`Z6/PIXEL.PATCH`), parents are created, `(path, None)` or a trailing `/` is an empty directory, duplicate files and file/directory conflicts raise `ValueError` (a directory named again is kept) — writes boot region/FAT/bitmap/upcase/tree sparsely, returns a layout dict (`directories`, `files` by full path). Allocation is depth-first in insertion order, so root-only input keeps the established image layout byte for byte; directories are attribute `0x10`, NoFatChain `0x03`, valid = data length = cluster multiple, and FAT chains are written anyway (stock FS may clear NoFatChain on extension; the root has no entry). `parse_image(path)` returns `(boot_info, {path: {attributes, is_dir, first_cluster, data_length, valid_length, flags, data}})` for the whole tree (directory data `b''`); `parse_root(path)` is root only, same entry shape. Reads follow NoFatChain or the FAT per entry, skip deleted/label/bitmap/upcase entries, and follow the root's FAT chain. CLI: `build`/`list`/`extract` plus the single-file form (below). The 240 MiB size and the upcase table's +2 bytes adapt to stock filesystem boundaries; see the code comments; do not change it back to 256 MiB without re-verifying those boundaries. |
+| `scripts/fat32.py` | Host-side FAT32, subdirectories included: 1 GiB sparse, 512 B sectors, 8 KiB clusters, 2 FATs, no MBR, long-name entries where a name is not plain 8.3 (short name truncated first, `~n` on collision). Same card-path rules and `build`/`list`/`extract` CLI as exfat.py; `parse_image()` carries `short_name` and follows the first FAT. Details and the stock-parser boundary: its section below. |
 | `scripts/vcard_stub.py` | A single entry point, `build_stub()`, returning `(code, offsets)` where offsets contains `info`/`read`/`write`/`code_len`. It assembles Thumb with Keystone (`keystone-engine`): info reports the type and 512 B sectors; read/write put the LBA, buffer, sector count, and command (1/2) into the `0x2e000000` MMIO and return the status. `menu_walk.py` injects it into guest RAM and registers it as the stock volume function table; it is not run standalone and has no command-line interface. |
 | `patches/z6-qemu-vcard.patch` | Archived virtual-card/writable-firmware patch against upstream `419a1f2`, `qemu/nikon-z6.c` only, +120 lines, already applied to `z6-qemu/qemu/nikon-z6.c`. Purpose: reviewing the diff and reapplying it when upgrading upstream. Paths keep the upstream layout; do not rewrite them to this layout. Regenerate this patch whenever the virtual-card implementation changes. Applied first of the three. |
 | `patches/z6-qemu-oversize-main.patch` | Archived oversize-MAIN patch, 147-line patch file, GPL-2.0-or-later, `qemu/nikon-z6.c` + `tools/interactive.py` in upstream-layout paths (do not rewrite them to this layout), already applied to `z6-qemu/qemu/nikon-z6.c` and `tools/interactive.py`. Based on the tree with the vcard patch applied: apply vcard, then this, then region/language; reverse in opposite order. Design and bounds: baseline above. Regenerate whenever the oversize implementation changes, keeping the order and the patch/source correspondence exact. |
@@ -299,9 +300,33 @@ itself creates or extends past one cluster is outside the assured
 scope, and card loading says nothing about switches, functions, or
 real hardware.
 
+## scripts/fat32.py
+
+The FAT32 counterpart: 1 GiB sparse, 512-byte sectors, 8 KiB
+clusters, 2 FATs, no MBR, long-name entries wherever a name is
+not plain 8.3, same `build`/`list`/`extract` CLI and card-path
+rules as exfat.py (no single-file form; `extract` also matches
+the short name). Short names truncate first (AF.PATCH -> AF.PAT),
+`~n` only on a collision in the directory; other writers choose
+differently. `parse_image()` keys entries by long name and
+carries `short_name`, following the first FAT so guest-written
+files come back. `menu_walk.py` sniffs the boot sector and has
+the stub report partition type 0x0c for FAT32, 7 otherwise --
+the stock mount (`0x10256b78`) chooses its parser from that byte
+(7 exFAT, 0x0b/0x0c FAT32, 1/4/6/0x0e FAT12/16), so from the
+mount on it is the stock FAT32 code enumerating 8.3 short names
+and opening them, not a model of it. Card detection, the natural
+mount trigger, timing and real cards stay outside the scope, as
+with exFAT.
+
+```sh
+python3 scripts/fat32.py build /tmp/card.img --dir Z6 ../packages/build/*.PATCH
+python3 scripts/fat32.py extract /tmp/card.img Z6/WL.LOG -
+```
+
 ## Virtual-card protocol
 
-Flow: `exfat.py` builds the image → `menu_walk.py --vcard-img <image>` →
+Flow: `exfat.py` or `fat32.py` builds the image → `menu_walk.py --vcard-img <image>` →
 the sector stub is injected into guest memory, registered as the stock
 filesystem's volume function table, and `A:` is mounted → from there on it
 is stock filesystem code. Guest logs and the like are pulled back with

@@ -49,6 +49,7 @@ emulator/
 │   ├── menu_walk.py       无头启动、按键注入、截图、RAM 快照、虚拟卡挂载
 │   ├── run_session.py     无头运行一轮网页版并保存截图与状态
 │   ├── exfat.py           生成虚拟卡 exFAT 镜像（含子目录），列出与提取卡上文件
+│   ├── fat32.py           生成虚拟卡 FAT32 镜像（长名与 8.3 短名），列出与提取卡上文件
 │   └── vcard_stub.py      guest 侧 Thumb 扇区读写桩，供 menu_walk.py 注入
 ├── requirements.txt       Python 依赖：numpy、Pillow
 ├── requirements-shoulder.txt  可选依赖：unicorn（肩屏伴随 MCU 代码执行）
@@ -148,6 +149,7 @@ emulator/
 | `scripts/menu_walk.py` | 无头测试入口。直接启动已构建的 QEMU（不经网页版），通过 GDB RSP 辅助固件启动并进入菜单或停留在取景，按 `--steps` 注入按键，以 QMP screendump 读取显存并保存 PNG；可选保存 RAM 区域快照和菜单状态，输出记录 JSON。指定 `--vcard-img` 时，它还负责设置 `Z6_VCARD_IMAGE`、在首次就绪时注入 `vcard_stub.py` 生成的扇区桩、注册原厂文件系统卷函数表并挂载 `A:`。它引用上游 `tools/probe.py` 与 `tools/interactive.py` 中的 RSP、QMP、按键和 PNG 代码。 |
 | `scripts/run_session.py` | 网页版的无头冒烟测试。启动上游 `tools/interactive.py`，轮询 `/api/status` 等待就绪，保存首帧，发送一次 DOWN 按键，再保存按键后的画面与状态，最后关闭服务。用于验证网页版本身能启动、能出帧、能响应按键；不负责菜单走查或虚拟卡。 |
 | `scripts/exfat.py` | 主机侧 exFAT 工具。`build_image()` 生成 240 MiB、512 字节扇区、32 KiB 簇、无 MBR 的虚拟卡镜像，包含引导区、FAT、分配位图、大写表与任意层数的子目录（卡上路径以 `/` 分隔，如 `Z6/PIXEL.PATCH`，父目录自动创建）；命令行 `build`／`list`／`extract` 一步做卡、列卡、取回文件，单文件形式亦可用。`parse_image()` 解析整棵目录树，`parse_root()` 只解析根目录；两者均可取回 guest 写出的日志等文件。240 MiB 容量与大写表长度处理包含针对原厂文件系统边界行为的适配，原因记录在代码注释中。运行方式见「scripts/exfat.py」与「虚拟卡」。 |
+| `scripts/fat32.py` | 主机侧 FAT32 工具。1 GiB 稀疏镜像、512 字节扇区、8 KiB 簇、两份 FAT、无 MBR，非纯 8.3 的名字带长文件名条目（短名先截断，如 `AF.PATCH` 为 `AF.PAT`，同目录碰撞才用 `~n`）；命令行 `build`／`list`／`extract` 与 exfat.py 相同，`extract` 亦认短名。menu_walk 按引导扇区报告分区类型，挂载后执行原厂 FAT32 代码。运行方式见「虚拟卡」。 |
 | `scripts/vcard_stub.py` | 生成注入 guest RAM 的 Thumb 代码块。`build_stub()` 以 Keystone 汇编三个函数：卷信息（报告 512 字节扇区）、扇区读、扇区写；读写函数只把 LBA、缓冲地址、扇区数和命令写入虚拟卡 MMIO 窗口 `0x2e000000` 并返回状态，实际数据搬运由 QEMU 同步完成。它是 `menu_walk.py` 的内部依赖，通常不单独运行。 |
 | `patches/z6-qemu-vcard.patch` | 本项目虚拟存储卡与固件可写开关补丁的单独存档，基于上游提交 `419a1f2`，仅修改 `qemu/nikon-z6.c`（+120 行）。内容为虚拟存储卡 MMIO 设备与固件区可写开关。该补丁已经应用于本目录的 `z6-qemu/qemu/nikon-z6.c`；保留此文件是为了审查差异，以及升级上游时在新检出上重新应用。补丁内路径保持上游布局。 |
 | `patches/z6-qemu-oversize-main.patch` | 本项目超长 MAIN 补丁的单独存档（补丁文件 147 行，GPL-2.0-or-later），修改 `qemu/nikon-z6.c` 与 `tools/interactive.py`，补丁内路径为上游布局。它基于**已应用虚拟卡补丁**的树：应用顺序为先 `z6-qemu-vcard.patch`、再本补丁，反向还原须先退本补丁。该补丁已经应用于本目录源码（`z6-qemu/qemu/nikon-z6.c` 与 `tools/interactive.py`）；现行规则见「固件」。 |
@@ -216,7 +218,7 @@ python3 scripts/menu_walk.py --eg /path/to/EG162080.BIN --label current \
 布局，长度区间分不清升级包与修改版固件，**官网升级包加此参数
 仍然不能用**，误给升级包的结果不在保证范围内。
 
-现行固件 `release-64bbcea1`（34,815,510 字节，带字库尾巴，
+现行固件 `release-8c77cba8`（34,815,510 字节，带字库尾巴，
 大小与布局同基准版）按上述方式作为输入，`--language zh-CN`
 为简体中文菜单。
 虚拟卡只限无头脚本 `scripts/menu_walk.py`：同批功能包须经它
@@ -431,6 +433,19 @@ python3 scripts/menu_walk.py --eg ../loader/build/EG162080.BIN --label vcard \
 python3 scripts/exfat.py extract /tmp/card.img Z6/WL.LOG /tmp/WL.LOG
 cat /tmp/WL.LOG
 python3 scripts/exfat.py list /tmp/card.img   # 亦可列出 guest 写入的其他文件
+```
+
+FAT32 卡以 `scripts/fat32.py` 同样生成（1 GiB 稀疏镜像、8 KiB
+簇、长文件名条目与 8.3 短名并存，命令行与 exfat.py 相同）：
+menu_walk 按引导扇区识别文件系统并向原厂挂载代码报告相应的
+分区类型，此后枚举与打开文件的是原厂 FAT32 代码本身，功能包
+在日志中以短名出现（如 `AF.PAT`）。
+
+```sh
+python3 scripts/fat32.py build /tmp/card.img --dir Z6 ../packages/build/*.PATCH
+python3 scripts/menu_walk.py --eg ../loader/build/EG162080.BIN --label vcard \
+    --vcard-img /tmp/card.img --language zh-CN --eg-ram --steps wait3
+python3 scripts/fat32.py extract /tmp/card.img Z6/WL.LOG -
 ```
 
 `exfat.py` 支持子目录建卡、列卡与取回 guest 写入的文件；日志中

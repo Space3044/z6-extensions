@@ -16,16 +16,16 @@ values, not permanent promises.
 - Target: Nikon Z6 firmware C 3.80 only. `EG_BASE 0x10020000`. All
   addresses hard-coded with original-byte assertions; a build against any
   other version fails by design.
-- Current batch `release-64bbcea1`
-  (resident `0x15377ee4`). Hooks/data are 70/28.
+- Current batch `release-8c77cba8`
+  (resident `0x237d3fd2`). Hooks/data are 70/28.
   Flash the current batch only. Current
   values (manifest authoritative):
   - `loader-eg.bin` sha256
-    `3c550d383f043bc1f2ca66def5f3d0af2e3fe1ee50b603554433cb71363583b5`,
-    base resident `0xb0b15fe6`
+    `2b5c5fa801efb92fda74e70cf064026a79213a20a49778dd11a7ed4a5aa6c627`,
+    base resident `0x10b37040`
   - `EG162080.BIN` 34,815,510 B, sha256
-    `64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`,
-    resident `0x15377ee4`
+    `8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`,
+    resident `0x237d3fd2`
   - Font tail 1,312,668 B; Simplified Chinese 867 to 3900 glyphs
     (+3012 GB2312 level-1, +20 ASCII, +own Noto 阱 U+9631)
   - `tests/run.sh` is the current suite (hook audit 70/28 + loader and
@@ -170,7 +170,7 @@ Parameters and variants:
 | `assets/chip-alpha-M32-box-64x52.png` / `chip-M32-box-64x52.svg` | Chip-icon alpha PNG (build-required) and its SVG source. No icon generator is included. |
 | `tests/run.sh` | Packs the sample fixtures, then runs the audit and the ten tests below. |
 | `tests/audit_hooks.py` | Hook/data diff audit: 70 hook sites + 28 data differences vs stock. |
-| `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_wide_af_unicorn.py` (wide-L host: 16 sites stock replay, adapter registers, setter; 243 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks). |
+| `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_wide_af_unicorn.py` (wide-L host: 16 sites stock replay, adapter registers, setter; 243 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks) / `test_scan_unicorn.py` (card-scan callback + S=02 diagnostic: FAT short and exFAT long names, collisions, AppleDouble, near suffixes, dedup, 16-cap, counters, scan error verbatim; 58 checks). |
 | `requirements.txt` | keystone-engine 0.9.2, capstone 5.0.9, unicorn 2.1.4 (tests only). |
 
 Tool entries (everything else under `src/` and `third_party/` is an
@@ -203,13 +203,39 @@ by `build_release.py`):
 
 ## Package format and loader contract
 
-Card path `A:\Z6\*.PATCH`: FILESVC op24 scan, case-folded suffix, name
-up to 12 chars, sorted by name, cap 16 (truncation logged); one
+Card path `A:\Z6\*.PATCH`: FILESVC op24 scan (two passes, masks
+0x27+0x07) accepting case-folded `.PATCH` and `.PAT`, name 5..12
+chars, `._` AppleDouble names skipped, sorted by name, cap 16
+(truncation logged). Stock FILESVC delivers only 8.3 short names
+on FAT12/16/32 (AF.PATCH enumerates as AF.PAT, a collision as a
+unique AF~1.PAT) and its open validator rejects a long-name path
+there outright, so the enumerated name is the one opened; exFAT
+gives the long name. Identity is META pkg_id plus the four-layer
+validation, never the filename: a stray .PAT is zero-write
+rejected by validation, and a FAT AppleDouble short name (writer-
+dependent, e.g. `__AF.PAT`) likewise only costs a slot and an
+`S=04` line. The callback and the S=02 diagnostic are the H-cave
+scan fragment (`SCAN_FRAG`, after the wide-area AF host; the
+A-cave collect chunk keeps only the stable stubs and helpers),
+reached by movw/movt tail stubs, H being past b.w range of A. One
 package file at most 1 MiB (`0x100000`; over that, or under the
 24 B header, is `S=04`). Log
 `A:\Z6\WL.LOG`: first the `LOADER S=NN` marker (below), then one
 line per package (`S=/E=/T=/B=/M=/P=`), trailing MENUHOST line.
-No packages: an `S=02` line. No card: silent timeout, no log.
+No packages: an `S=02` line whose M is the stock scan error
+verbatim when the scan failed, else
+`0xCC000000 | min(enumerated,0xfff)<<12 | min(rejects,0xfff)` --
+callback entries over both passes (the marker WL.LOG included)
+and entries rejected for name shape or suffix; directories,
+duplicates and the 16-cap are enumerated only. No card: silent
+timeout, no log. Supported card filesystems are FAT32 and exFAT
+(the Z6 formats 32 GB and below as FAT32, larger as exFAT);
+FAT12/16 are not supported, the shared short-name mechanism
+notwithstanding. `WL.LOG` prints the enumerated name, so FAT32
+lines carry short names whose exact spelling is the writing
+system's. The malloc-failure fallback hard-codes
+`A:\Z6\WL.PATCH` and therefore works on exFAT only; no release
+contains that file, so it is not a support surface.
 
 Boot wait (code and its comment in `src/build_loader.py` are
 authoritative): no initial fixed delay. The callback makes up to
@@ -563,14 +589,15 @@ inference.
   the rest zero (last word zero, pointed at)
 - H `0x111CB0D6..0x111CB9D0` same kind: wide-area AF (L) host
   (1,020 B body at `0x111CB0E0`, 16 photo-only sites, CV/AF-task veneers in
-  C; last word zero, pointed at)
+  C) plus the 406 B card-scan fragment at `0x111CB4E0`
+  (collect callback + S=02 diagnostic); last word zero, pointed at
 - Free space in the current batch (measured by placement
   intervals; counting strings, the resident word and
-  runtime-written alias windows as used): A 126 B, B 238 B,
+  runtime-written alias windows as used): A 352 B, B 238 B,
   C 66 B (56 B wide-L CV/AF-task veneers), D 112 B, E 19 B, F 34 B,
   G 2,114 B (grey-frame host moved to the AF package; 1,994 B
-  contiguous before the lamp host, 120 B tail), H 1,264 B --
-  3,973 B total; outside G/H all fragments, G's 1,994 B is the
+  contiguous before the lamp host, 120 B tail), H 854 B --
+  3,789 B total; outside G/H all fragments, G's 1,994 B is the
   largest contiguous block (H host body 1,020 B, build print;
   trailing words zero). No large retired-diagnostic
   reserve remains. H (`0x111CB0D6..0x111CB9D0`, 2,298 B) is a

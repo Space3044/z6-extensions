@@ -38,9 +38,9 @@ _af = bytearray(Path(os.environ.get(
 struct.pack_into("<I", _af, 8, t.MANIFEST["resident_id"])
 AF = bytes(_af)
 ZH = ["手动对焦距离显示", "AF-C 对焦框绿色", "AF-C 增强",
-      "3D 跟踪", "宽区域AF(L)侦测", "陷阱对焦", "自动拍摄"]
+      "3D 跟踪", "宽区域侦测", "陷阱对焦", "自动拍摄"]
 EN = ["MF distance display", "Green AF-C points",
-      "AF-C enhancement", "3D tracking", "Wide-area AF L detection",
+      "AF-C enhancement", "3D tracking", "Wide-area detection",
       "Trap focus",
       "Auto capture"]
 VALS = ["ON", "ON", "ON", "ON", "OFF", "OFF", "OFF"]

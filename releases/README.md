@@ -36,7 +36,7 @@
 固件批次一律命名为 `release-<文件哈希>`：哈希为该批
 `EG162080.BIN` 的 SHA-256 前八位（小写十六进制），记录目录
 与批次同名。名称中不加入功能词、日期或其他说明；批次组成写在本目录文档中。例如现行固件的 SHA-256 以
-`64bbcea1` 开头，批次即 `release-64bbcea1`。
+`8c77cba8` 开头，批次即 `release-8c77cba8`。
 
 同 resident 仅更新功能包、固件不变时，不产生新的固件批次，
 亦不另设副本目录；更新并入所属批次记录，该批组成以最新
@@ -44,18 +44,18 @@
 留档或中间更新（如有）方以日期与用途命名，并写明所属固件
 批次与 resident，不得使用固件批次命名。
 
-## 现行批次：release-64bbcea1
+## 现行批次：release-8c77cba8
 
-`release-64bbcea1`（2026-12-21，resident `0x15377ee4`）为现行
-批次，记录在 `release-64bbcea1/`，
+`release-8c77cba8`（2026-12-21，resident `0x237d3fd2`）为现行
+批次，记录在 `release-8c77cba8/`，
 批次说明见
-[`release-64bbcea1/README.md`](release-64bbcea1/README.md)。
+[`release-8c77cba8/README.md`](release-8c77cba8/README.md)。
 固件 `EG162080.BIN` 为 34,815,510 字节，SHA-256 为
-`64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`。
-组成：宿主固件（loader 与全部宿主接口，含宽区域 AF(L) 侦测
+`8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`。
+组成：宿主固件（loader 与全部宿主接口，含宽区域侦测
 十六处接触点、网格 XMP 接触点与存储卡指示灯开关；菜单每包一行、日常八行，DEMO 最后共九行）
-与该批次九包 SLOW v8、SOUND v9、GRID v5、JOY v3、PIXEL v54、
-AF v24、REMOTE v11、LAMP v1、DEMO v4。其中 DEMO 仅以源码保留
+与该批次九包 SLOW v8、SOUND v9、GRID v5、JOY v3、PIXEL v55、
+AF v25、REMOTE v11、LAMP v1、DEMO v4。其中 DEMO 仅以源码保留
 供开发者自行构建和研究，不进发布包或成品包，日常不要放卡；
 批次记录中的 DEMO 校验值只用于核对本地开发者构建。逐包功能见
 [`../packages/README.md`](../packages/README.md)。
@@ -70,14 +70,19 @@ AF v24、REMOTE v11、LAMP v1、DEMO v4。其中 DEMO 仅以源码保留
 固件包装原厂 `crd:` 结尾 append，包处理函数守卫齐全后追加
 372 字节 Adobe `crs:`，坐标读拍摄记录 CropArea 矩形；只标
 NEF、JPEG 不标，无任务与拍后改文件，连拍与拍完立刻关机保留。
-`grid_set` INIT 可注册。SOUND v9 含间隔自动静音，PIXEL v54 为
-统一取消（全按前半按忽略）。AF v24 含宽区域AF(L)侦测：拍照
-模式下宽区域 (L) 接入原厂主体侦测引擎，跟随原厂 a4 四档，
-只接受框中心在 L 框内的主体，取景显示主体框且对焦以框内
-主体为目标（无合格主体回原厂宽区域对焦），默认关、记卡，
-宽区域 (S) 与视频完全原厂；自动拍摄的主体条件认自动区域或
-开着侦测的宽 L（只认框内），宽 L 下目标区域即 L 框本身
-（值列 AF-L）。正式包无探针、
+`grid_set` INIT 可注册。SOUND v9 含间隔自动静音，PIXEL v55 为
+统一取消（全按前半按忽略），且 DCIM 扫描跳过短名含
+`+ , ; = [ ]` 的外来目录与照片。存储卡扫描同时接受
+`.PATCH` 与 FAT 8.3 短名 `.PAT` 并按枚举到的名字打开
+（原厂文件服务在 FAT 上只交付短名、且拒绝长名路径），
+FAT32 与 exFAT 存储卡走同一条路径；无包时 `S=02` 行的 M
+字段为原厂扫描错误码原文，或枚举数与拒绝数。AF v25 含宽区域侦测：一个
+开关同时管宽区域 (S) 与 (L)，拍照模式下接入原厂主体侦测
+引擎，跟随原厂 a4 四档，只接受框中心在区域框内的主体，
+取景显示主体框且对焦以框内主体为目标（无合格主体回原厂
+宽区域对焦），默认关、记卡，视频完全原厂；自动拍摄的主体
+条件认自动区域或开着侦测的宽 S／L（只认框内），目标区域即
+区域框本身（值列 AF-S／AF-L）。正式包无探针、
 不写卡上日志。取景灰度帧自固件搬入 AF 包（行为等价：同一
 验证链、双缓冲与运动参数；包不在或未上膛完全原厂，固件
 不再提供该接口），G 空洞指示灯宿主之前恢复为空。固件与包必须整批同用，不同批次
@@ -98,7 +103,7 @@ NEF、JPEG 不标，无任务与拍后改文件，连拍与拍完立刻关机保
 1. 备好原厂 `Z_6_0380.bin` 并核对校验值。恢复路径只有一条：
    刷回原厂。
 2. 按 [`../firmware/README.md`](../firmware/README.md) 构建，
-   与 `release-64bbcea1/SHA256SUMS` 对照（`loader-manifest.json`
+   与 `release-8c77cba8/SHA256SUMS` 对照（`loader-manifest.json`
    一行除外）。不符先查明原因，不要直接刷入。
 3. `EG162080.BIN` 放存储卡根目录，按相机正常升级流程刷入；
    电池充足，中途不断电不拔卡；升级器报错即停，不要反复刷。
@@ -112,6 +117,22 @@ NEF、JPEG 不标，无任务与拍后改文件，连拍与拍完立刻关机保
    检查次数（十六进制，换算见批次说明），放入的包应全部 `S=01`。`S=05` 表示
    包与固件不同批——固件与包必须同批整套，旧包不混，不要尝试
    绕过校验。
+
+存储卡文件系统：FAT32 与 exFAT 均支持（Z6 机内格式化
+32 GB 及以下为 FAT32、更大容量为 exFAT）；FAT12/16 不在
+支持范围内。FAT32 上原厂文件服务只交付 8.3 短文件名，
+`AF.PATCH` 枚举为 `AF.PAT`（短名碰撞时为 `AF~1.PAT`，具体
+拼法由写入存储卡的操作系统决定），loader 按枚举到的名字
+打开，包身份由包内 META 与校验决定、不靠文件名，拷卡时
+无须改名；`WL.LOG` 在 FAT32 上打印短名，排障时按短名认包。
+配置、标定表与日志本就是 8.3 短名，可在两种存储卡之间
+原样搬移。实际限制：快门声必须正好是卡根 `SHUTTER\1.WAV`
+至 `5.WAV`、功能包与配置必须在 `Z6\` 下，长描述名在两种
+文件系统上都不支持；`DCIM` 应只留相机自己的目录，大量
+外来目录或长名照片可能挤占像素变化扫描的窗口，非 ASCII
+目录与短名含 `+ , ; = [ ]` 的外来内容会被跳过；多包缓冲
+分配失败时写死 `WL.PATCH` 的兜底路径仅 exFAT 有效，发布包
+中本无此文件，不构成支持面。
 
 配置与数据：`SLOW.CFG`、`SOUND.CFG`、`GRID.CFG`、JOY 配置、
 `AF.CFG`、`REMOTE.CFG`、`LAMP.CFG`、`PIXEL.CFG`、`PIXELCAL.DAT` 均在卡上 `Z6\`，跨批次
@@ -145,9 +166,10 @@ REMOTE 开启期间维持原厂蓝牙认证放行，约定触发帧在源码中
 | `AGENTS.md` | 面向自动化工具的英文规则 | 文档，无需执行 |
 | `HISTORY.md` | 批次清单留档 | 文档，无需执行 |
 | `.gitignore` | 排除产物二进制与本地 loader 清单 | 由 git 读取 |
-| `release-64bbcea1/README.md` | 现行批说明：本批内容、开机路径与首测注意、`S=NN` 换算、回退与恢复 | 文档，无需执行 |
-| `release-64bbcea1/release-manifest.json` | 现行批清单：校验值、resident、字库参数 | 与本地构建的清单对照 |
-| `release-64bbcea1/SHA256SUMS` | 现行批全部文件校验值 | `sha256sum -c` 或逐行对照（loader 清单一行除外） |
-| `release-64bbcea1/OFL-Noto-CJK.txt` | 字库尾巴的 Noto OFL 许可证 | 文档，无需执行 |
-| `release-d5c35687/` | 上一批次记录目录（说明、清单、校验值、OFL） | 文档，无需执行 |
+| `release-8c77cba8/README.md` | 现行批说明：本批内容、开机路径与首测注意、`S=NN` 换算、回退与恢复 | 文档，无需执行 |
+| `release-8c77cba8/release-manifest.json` | 现行批清单：校验值、resident、字库参数 | 与本地构建的清单对照 |
+| `release-8c77cba8/SHA256SUMS` | 现行批全部文件校验值 | `sha256sum -c` 或逐行对照（loader 清单一行除外） |
+| `release-8c77cba8/OFL-Noto-CJK.txt` | 字库尾巴的 Noto OFL 许可证 | 文档，无需执行 |
+| `release-64bbcea1/` | 上一批次记录目录（说明、清单、校验值、OFL） | 文档，无需执行 |
+| `release-d5c35687/` | 此前发布批次记录目录（说明、清单、校验值、OFL） | 文档，无需执行 |
 | `release-f2108f45/` | 公开基准版记录目录（说明、清单、校验值、OFL） | 文档，无需执行 |

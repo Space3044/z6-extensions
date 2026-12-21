@@ -286,7 +286,15 @@ def main():
         env['Z6_VCARD_IMAGE'] = str(Path(args.vcard_img).resolve())
         sys.path.insert(0, str(HERE))
         from vcard_stub import build_stub
-        stub_code, offs = build_stub()
+        # The stock mount picks its parser from the partition
+        # type byte the stub reports, so report the image's own:
+        # exFAT 7, FAT32 0x0c (scripts/fat32.py).  Anything else
+        # keeps the exFAT default and fails the mount as before.
+        with open(args.vcard_img, 'rb') as f:
+            boot = f.read(512)
+        partition_type = 0x0C if boot[82:90] == b'FAT32   ' else 7
+        print(f'vcard partition type {partition_type:#x}', flush=True)
+        stub_code, offs = build_stub(partition_type)
 
         def make_inject(session):
             def inject(packet):

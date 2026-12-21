@@ -8,8 +8,8 @@ the builder embeds an absolute local path in it. The repository is not
 git-initialised; .gitignore here states what a future commit must
 exclude, and nothing is committed, pushed or published without
 maintainer approval. Kept here as record: README.md (current
-batch, flashing, risk), this file, .gitignore, release-f2108f45/ (public baseline), release-d5c35687/ and
-release-64bbcea1/
+batch, flashing, risk), this file, .gitignore, release-f2108f45/ (public baseline), release-d5c35687/,
+release-64bbcea1/ and release-8c77cba8/
 (current, each with its own README.md; binaries and
 loader-manifest.json may exist locally and stay excluded), and
 HISTORY.md. release-f2108f45 is the public baseline: batches
@@ -18,16 +18,16 @@ entries in the history list, while batches published after the
 baseline keep their directories here. Flash only the current batch;
 a superseded batch is not a rollback offer; recovery is stock.
 
-Current batch: release-64bbcea1 (2026-12-21, resident
-0x15377ee4, release-64bbcea1/; EG162080.BIN 34,815,510 bytes,
-SHA-256 64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c).
+Current batch: release-8c77cba8 (2026-12-21, resident
+0x237d3fd2, release-8c77cba8/; EG162080.BIN 34,815,510 bytes,
+SHA-256 8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c).
 Boot wait: no fixed delay, 100 ms polling
 up to 131 checks, first 50 requiring the stock UI gate
 (0xC181F930) plus card ready, from check 51 (nominal 5.0 s) card
 only, to a nominal 13.0 s; WL.LOG first line `LOADER S=NN` is the
 check count in hex, nominal wait (N-1) x 100 ms from the callback.
 Hooks: 70 + 28 data differences. Packages: SLOW v8, SOUND v9,
-GRID v5, JOY v3, PIXEL v54, AF v24, REMOTE v11, LAMP v1, DEMO v4.
+GRID v5, JOY v3, PIXEL v55, AF v25, REMOTE v11, LAMP v1, DEMO v4.
 DEMO is source-only developer material: never include it in a
 release or finished-user bundle, and do not instruct daily users
 to put it on the card; its batch checksum is only for verifying a
@@ -38,25 +38,43 @@ appends the 372-byte Adobe crs crop from the capture record's
 CropArea rectangle -- NEF only, JPEG unmarked, no task or file
 rewrite, bursts and immediate power-off keep it. grid_set is
 INIT-usable via toplcd tl_block. SOUND v9 adds the interval mute
-task; PIXEL v54 unifies cancel (half press ignored before the
-first full press). AF v24 adds wide-area AF (L) detection:
-sixteen photo-only firmware sites (H cave host) feed the stock
-subject engine into wide-area (L), following stock a4, in-box
-subjects only, default OFF and persisted; focus follows the
-in-box subject (three stock area gates -- PDAF window route,
-descriptor subject block, engine mode word -- restored to the
-subject path only for a qualified in-box subject, mode word
-restored before the result message; no qualified subject = stock
-wide-area focus, no hysteresis); wide (S) and video are stock,
-switch off or package absent replays stock at every site.
-Auto capture accepts auto-area or detection-on wide (L)
-(in-box only), with the L box itself as the target area (AF-L). The
+task; PIXEL v55 unifies cancel (half press ignored before the
+first full press) and skips DCIM names holding + , ; = [ ]
+(legal FAT short-name characters the stock FAT path validator
+refuses). The card scan accepts .PATCH and the FAT 8.3 short
+name .PAT and opens the enumerated name (stock FILESVC
+delivers only short names on FAT and rejects long-name paths
+there), so FAT32 and exFAT cards take the same path; identity
+is META plus validation, never the filename, WL.LOG prints
+short names on FAT32, and the S=02 line carries the stock
+scan error verbatim or the enumerated/reject counts.
+Supported card filesystems are FAT32 and exFAT (the Z6 formats
+32 GB and below as FAT32, larger as exFAT); FAT12/16 are not
+supported. Configs, the calibration table and the log are 8.3
+already and move between cards unchanged; shutter WAVs must be
+exactly SHUTTER\1..5.WAV on either filesystem; the hard-coded
+WL.PATCH malloc-failure fallback is exFAT-only and no release
+contains that file. AF v25 carries wide-area detection for wide
+(S) and (L) under one switch: sixteen photo-only firmware sites
+(H cave host, photo/video only -- the area criteria live in the
+AF package) feed the stock subject engine into the wide areas,
+following stock a4, in-box subjects only, default OFF and
+persisted; focus follows the in-box subject (the stock area
+gates -- PDAF window route, descriptor subject block, engine
+mode word -- restored to the subject path only for a qualified
+in-box subject, per-area stock parameters, mode word restored
+before the result message; no qualified subject = stock
+wide-area focus, no hysteresis); video is stock, switch off or
+package absent replays stock at every site.
+Auto capture accepts auto-area or detection-on wide (S)/(L)
+(in-box only), with the area box itself as the target area
+(AF-S/AF-L). The
 release AF package carries no probe and writes no card log.
 The live-view grey-frame access moved from the firmware G
 cave into the AF package (same ABI, validation chain and
 motion parameters; stock when the package is absent or
-disarmed; no firmware lv API). The other eight packages are
-unchanged apart from the batch stamp.
+disarmed; no firmware lv API). Apart from PIXEL and AF, the packages
+are unchanged apart from the batch stamp.
 NN varies by body, card and boot and guarantees no particular
 wait; loading is not function acceptance, and first use tests one
 package at a time. Never present loading, simulator output or an

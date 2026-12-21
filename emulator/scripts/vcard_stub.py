@@ -11,7 +11,11 @@ Requires keystone-engine.
 """
 
 
-def build_stub():
+def build_stub(partition_type=7):
+    """(code, offsets); partition_type is the MBR type byte the
+    info function reports, which is how the stock mount chooses
+    its parser (0x10256b78: 7 exFAT, 0x0b/0x0c FAT32,
+    1/4/6/0x0e FAT12/16)."""
     from keystone import Ks, KS_ARCH_ARM, KS_MODE_THUMB
     ks = Ks(KS_ARCH_ARM, KS_MODE_THUMB)
 
@@ -19,8 +23,8 @@ def build_stub():
         enc, _ = ks.asm(text, addr=0)
         return bytes(enc)
 
-    info = asm("""
-        movs r3, #7
+    info = asm(f"""
+        movs r3, #{partition_type}
         strb r3, [r1]
         movw r3, #512
         str r3, [r2]

@@ -101,7 +101,7 @@ def load_pkg(expect_resident=_RES):
     assert struct.unpack_from("<I", secs[3])[0] == 0        # 零 EDITS
     assert struct.unpack_from("<II", secs[4]) == (1, 0)     # INIT @0
     pkg_id, ver = struct.unpack_from("<II", secs[5])
-    assert (pkg_id, ver) == (0x41463031, 24)
+    assert (pkg_id, ver) == (0x41463031, 25)
     assert secs[5][20:36].split(b"\0")[0] == b"AF"
     tail = bytearray(secs[1])
     n, = struct.unpack_from("<I", secs[2])
@@ -611,13 +611,13 @@ def main():
     # 方式 8 陷阱张数, 9 自动开关 10 主体 11 运动 12 速度
     # 13 区域 14 张数 15 间隔 16 未合焦
     ZH = ["手动对焦距离显示", "AF-C 对焦框绿色", "AF-C 增强",
-          "3D 跟踪", "宽区域AF(L)侦测", "陷阱对焦", "自动拍摄",
+          "3D 跟踪", "宽区域侦测", "陷阱对焦", "自动拍摄",
           "开关", "启动方式", "连拍张数",
           "开关", "主体检测", "运动", "运动速度",
           "目标区域", "连拍张数", "触发间隔", "未合焦时"]
     EN = ["MF distance display", "Green AF-C points",
           "AF-C enhancement", "3D tracking",
-          "Wide-area AF L detection", "Trap focus",
+          "Wide-area detection", "Trap focus",
           "Auto capture",
           "Enable", "Start method", "Shots per trigger",
           "Enable", "Subject detection", "Motion",
@@ -637,6 +637,8 @@ def main():
     # 切回自动区域照常显示档位; 值槽最多 4 字符
     s.w8(0xC1F973EC + 0x44, 4)
     assert s.switch_values()[14] == "AF-L", s.switch_values()
+    s.w8(0xC1F973EC + 0x44, 3)
+    assert s.switch_values()[14] == "AF-S", s.switch_values()
     s.w8(0xC1F973EC + 0x44, 6)
     assert s.switch_values()[14] == "FULL"
     s.w8(0xC1F973EC + 0x44, 0)
