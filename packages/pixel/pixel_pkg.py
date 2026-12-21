@@ -49,6 +49,14 @@ input handler never eats half bits, so stock AF keeps working
 500 ms shutter-free window cancels.  v54 rather than a re-cut
 v53 because a v53 test binary with the other meaning already
 exists (the REMOTE v10 -> v11 shape): one version, one binary.
+v55: the DCIM scan callback also rejects names containing
+``+ , ; = [ ]`` -- legal FAT short-name characters that the
+stock FAT path validator refuses, so a foreign directory with
+one of them would otherwise fail the whole scan round on a
+FAT32 card (calibration refused, a normal series unmarked;
+the photos themselves were never at risk).  Camera-made DCF
+names never contain them, so NEF names are skipped the same
+way.  Nothing else changes.
 
 The calibration/registration/marker core is freestanding C
 (cal_core.c), compiled to a position-independent Thumb blob at
@@ -73,7 +81,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]
 from meta_section import PKG_PIX1  # noqa: E402
 
 CONFIG = dict(
-    file="PIXEL.PATCH", version=54,
+    file="PIXEL.PATCH", version=55,
     pkg=PKG_PIX1, name="PIXEL", order_key=150, summary_prio=0,
     label=("像素变化拍摄", "Pixel shift shooting"), flags=0x303,
     magic_ok=0x5A365031,    # 'Z6P1'
@@ -5893,7 +5901,12 @@ pix_cal_cb_cap:
     pop.w {{r4, r5, r6, r7, r8, pc}}
 pix_cal_cb_validate:
     @ name: 1..13 printable, no path/wildcard chars
-    @ (loader collect_cb validation, same set).
+    @ (loader collect_cb validation), plus v55 the six
+    @ FAT short-name chars + , ; = [ ] the stock FAT path
+    @ validator refuses: a foreign DCIM directory holding
+    @ one would fail its scandir path and the whole round.
+    @ Bad names only count and skip; DCF names never have
+    @ them.
     movs r6, #0
 pix_cal_cb_len:
     cmp r6, #13
@@ -5922,6 +5935,18 @@ pix_cal_cb_len:
     cmp r0, #0x3e
     beq.w pix_cal_cb_bad
     cmp r0, #0x7c
+    beq.w pix_cal_cb_bad
+    cmp r0, #0x2b
+    beq.w pix_cal_cb_bad
+    cmp r0, #0x2c
+    beq.w pix_cal_cb_bad
+    cmp r0, #0x3b
+    beq.w pix_cal_cb_bad
+    cmp r0, #0x3d
+    beq.w pix_cal_cb_bad
+    cmp r0, #0x5b
+    beq.w pix_cal_cb_bad
+    cmp r0, #0x5d
     beq.w pix_cal_cb_bad
     adds r6, #1
     b.w pix_cal_cb_len

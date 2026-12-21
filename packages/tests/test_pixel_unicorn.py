@@ -39,6 +39,10 @@ latch the one abort=12 cancel bit; playback never does;
 exposures finish and the latch lands between frames, cal
 analysis latches and the round boundary honours it without
 saving.
+v55: the DCIM scan callback rejects names holding
++ , ; = [ ] (legal FAT short-name characters the stock FAT
+path validator refuses), so a foreign directory cannot fail
+the whole scan round on FAT32 -- scenario 94.
 v10: INIT forces OFF + CFG 0
 (boot CFG 1 no longer traps the row ON), toggling ON
 writes no config, arm success defers a one-shot stock
@@ -380,7 +384,7 @@ def build_tail():
     assert sections[3] == struct.pack("<I", 0), "PIXEL has EDITS"
     meta = sections[5]
     pkg_id, version = struct.unpack_from("<II", meta, 0)
-    assert pkg_id == 0x50495831 and version == 54, hex(pkg_id)
+    assert pkg_id == 0x50495831 and version == 55, hex(pkg_id)
     # v48: no card log -- the path string itself is gone
     assert b".LOG" not in data and b"PIXEL.CFG" in data
     tail = bytearray(sections[1])
@@ -4269,6 +4273,42 @@ def main():
     assert "CALUI code=2005" in log, log
     assert h.value() == "OFF"
     assert h.nef_seq == 10                   # waste kept
+
+    # 94. v55 FAT path-validator characters: a foreign
+    #     DCIM directory whose short name holds one of
+    #     + , ; = [ ] is skipped in the callback (never
+    #     handed to scandir, where stock FAT would refuse
+    #     the path and fail the whole round), bad-named
+    #     NEFs are not records, and the ordinary card
+    #     still baselines, shoots and marks.  A valid
+    #     foreign directory (tilde short name) is scanned
+    #     as before.  The mock does not model the stock
+    #     validator; what is pinned is that no bad name
+    #     ever reaches a scan or a record.
+    files, meta = mark_card()
+    bad_dirs = []
+    for c in "+,;=[]":
+        d = f"A:\\DCIM\\A{c}B"
+        bad_dirs.append(d)
+        files[d + "\\DSC_9999.NEF"] = b"x"
+        meta[d + "\\DSC_9999.NEF"] = (0x20, 0x5D8F, 0x7000, None)
+        pth = f"A:\\DCIM\\101NCZ_6\\X{c}Y.NEF"
+        files[pth] = b"x"
+        meta[pth] = (0x20, 0x5D8F, 0x7000, None)
+    files["A:\\DCIM\\2026-T~1\\NOTE.TXT"] = b"x"
+    h = Harness(files=files, entry_meta=meta)
+    h.init(); h.mark_nefs = True
+    h.set_menu(); h.action(); h.drive_series()
+    log = h.log()
+    scanned = {p for p, _m in h.scan_calls}
+    assert not scanned & set(bad_dirs), h.scan_calls
+    assert "A:\\DCIM\\2026-T~1" in scanned, h.scan_calls
+    assert "END abort=0" in log and "MARKBASE n=2" in log, log
+    assert "MARKEND ok count=4" in log, log
+    assert all(marker_of(h.files[
+        f"A:\\DCIM\\101NCZ_6\\DSC_{2400+i:04d}.NEF"])[0]
+        is not None for i in range(1, 5))
+    assert h.value() == "OFF" and not h.fds
 
     print("PIXEL UNICORN PASS")
 
