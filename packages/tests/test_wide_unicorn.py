@@ -104,7 +104,7 @@ class W:
         return 0
 
     def m_prepare(self):
-        self.calls.append("prepare")
+        self.calls.append(("prepare", self.s.uc.mem_read(self.s.reg(0) + 4, 1)[0]))
         self.s.uc.mem_write(self.s.reg(0) + 6, struct.pack("<2H", 300, 200))
         return 0
 
@@ -132,7 +132,8 @@ def main():
     s.w32(CV + 0xF6C, 1)
     w.run("animal", {0: 4, 5: CV}); eq(w.hit, 0x10073BA2, "animal L")
     w.run("animal", {0: 6, 5: CV}); eq(w.hit, 0x10073BA2, "animal auto")
-    w.run("animal", {0: 3, 5: CV}); eq(w.hit, 0x10073B86, "animal S 原厂")
+    w.run("animal", {0: 3, 5: CV}); eq(w.hit, 0x10073BA2, "animal S")
+    w.run("animal", {0: 2, 5: CV}); eq(w.hit, 0x10073B86, "animal 动态原厂")
     s.w32(CV + 0xF6C, 0)
     w.run("animal", {0: 4, 5: CV}); eq(w.hit, 0x10073B86, "animal CV 关")
 
@@ -278,7 +279,7 @@ def main():
     out = w.run("outline", {4: draw, 5: geom, 6: OBJ, 7: cmd, 8: vt,
                             10: 1, 11: draw + 0x40C})
     eq(w.hit, 0x104394EC, "outline 续行")
-    eq(w.calls, ["vtable", "prepare", "clip", "add"], "外框追加全路")
+    eq(w.calls, ["vtable", ("prepare", 4), "clip", "add"], "外框追加全路 L 样式4")
     eq((out[0], out[4]), (0, 0x10400001), "outline r0/r4")
     s.uc.mem_write(cmd + 0x18, struct.pack("<H", 42)); w.calls.clear()
     w.run("outline", {4: draw, 5: geom, 7: cmd, 8: vt, 10: 1,
@@ -332,6 +333,67 @@ def main():
     w.run("engset", {0: ws, 1: ws + 0xD314})
     w.run("engmsg", {0: 1, 2: 4, 3: 3, 4: OBJ})
     eq(s.r32(ws + 0x10), 4, "真自动消息 area 不误伤")
+
+    # ---- 宽 S (区域3) 全链: 与 L 同纪律, 三处分叉单验 ----
+    s.uc.mem_write(ctx + 0x20, b"\x03"); s.uc.mem_write(ctx + 0x38, b"\x02")
+    s.w32(CV + 0xF6C, 1); s.w32(outer + 0x74, OBJ + 0x3000)
+    q = submit(); eq(q[0x11], 1, "S 藏点")
+    s.w32(st + 0x1C, outer)
+    w.run("keep", {0: st, 2: CV, 5: 3}); eq(w.hit, 0x100BB4AA, "keep S")
+    w.run("route", {0: 3, 5: st}); eq(w.hit, 0x100BB564, "route S")
+    w.run("keep", {0: st, 2: CV, 5: 2}); eq(w.hit, 0x100BB496, "keep 动态原厂")
+    w.area = 3; w.a4(2); s.w32(STACK + 0x30, roi)
+    s.w32(subj + 0x2C, 1); w.wbox(subj + 0x38, (1800, 1400, 2200, 1800))
+    select(); eq(s.r32(out_b + 0x28C), 1, "select S 框内")
+    w.wbox(subj + 0x38, (4000, 1400, 4400, 1800))
+    select(); eq(s.r32(out_b + 0x28C), 0, "select S 框外目标0")
+    w.wbox(subj + 0x38, (1800, 1400, 2200, 1800))
+    w.run("publish", {0: 3, 4: subj, 5: OBJ + 0x8000})
+    eq(w.hit, 0x1016E5AA, "publish S 主体")
+    s.uc.mem_write(pkt + 0x44, b"\x03"); s.uc.mem_write(MSG + 0x44, b"\x03")
+    out = w.run("dispmode", {0: pkt})
+    eq(w.hit, 0x103688A8, "dispmode S 主体样式")
+    s.uc.mem_write(MSG + 0x44, b"\x04")
+    w.run("dispmode", {0: pkt})
+    eq(w.hit, 0x1036888A, "dispmode 包S实况L 回原厂")
+    s.uc.mem_write(MSG + 0x44, b"\x03"); s.uc.mem_write(DISP + 2, b"\x05")
+    w.run("disppos", {0: 0, 4: DISP}); eq(w.hit, 0x10368374, "disppos S")
+    s.uc.mem_write(cmd + 0x18, struct.pack("<H", 10)); w.vt_rc = 0
+    w.calls.clear()
+    w.run("outline", {4: draw, 5: geom, 6: OBJ, 7: cmd, 8: vt,
+                      10: 1, 11: draw + 0x40C})
+    eq(w.calls, ["vtable", ("prepare", 3), "clip", "add"], "S 外框样式3 不是 L 尺寸")
+    # pdaf S: 原厂 tbb 给 r7=1/r5=2, 框内只改模式参数 2->4
+    s.uc.mem_write(g + 0x20, b"\x00\x02"); s.w32(g + 0x2C, 1)
+    w.wbox(g + 0x38, (1800, 1400, 2200, 1800)); w.calls.clear()
+    out = w.run("pdaf", {0: 1, 4: ctx + 32, 5: 2, 6: 2, 7: 1,
+                         8: OBJ + 0xE000, 9: 1, 10: outer})
+    eq((w.calls, out[7], out[5]), ([("pdaf_setup", 1, 4)], 1, 4), "pdaf S 框内模式4")
+    w.wbox(g + 0x38, (4000, 1400, 4400, 1800)); w.calls.clear()
+    out = w.run("pdaf", {0: 1, 4: ctx + 32, 5: 2, 6: 2, 7: 1,
+                         8: OBJ + 0xE000, 9: 1, 10: outer})
+    eq((w.calls, out[5]), ([("pdaf_setup", 1, 2)], 2), "pdaf S 框外原厂模式2")
+    w.wbox(g + 0x38, (1800, 1400, 2200, 1800))
+    s.uc.mem_write(desc + 333, b"\x03"); w.calls.clear()
+    w.run("desc", {0: 0, 4: desc, 7: outer})
+    eq(w.calls, [("desc_subject", desc + 376)], "desc S 填主体")
+    s.w32(g + 0x2C, 0); s.w32(desc + 376, 0xDEADBEEF); w.calls.clear()
+    w.run("desc", {0: 0, 4: desc, 7: outer})
+    eq((w.calls, s.r32(desc + 376)), ([], 0), "desc S 无主体清零")
+    # 引擎 S: 模式2+类1 -> 窗口内4, 消息前恢复2; 模式意外不写
+    s.uc.mem_write(d + 0x14D, b"\x03"); s.w32(d + 0x178, 1)
+    s.w32(ws + 0x10, 2); w.calls.clear()
+    w.run("engset", {0: ws, 1: ws + 0xD314})
+    eq(w.calls, [("prepare", 4)], "engset S 写4")
+    s.w32(OBJ + 0x74, ws)
+    w.run("engmsg", {0: 1, 2: 4, 3: 3, 4: OBJ})
+    eq(s.r32(ws + 0x10), 2, "engmsg S 恢复2 (消息 area3)")
+    s.w32(ws + 0x10, 3); w.calls.clear()
+    w.run("engset", {0: ws, 1: ws + 0xD314})
+    eq(w.calls, [("prepare", 3)], "engset S 模式意外不写")
+    s.w32(d + 0x178, 0); s.w32(ws + 0x10, 2); w.calls.clear()
+    w.run("engset", {0: ws, 1: ws + 0xD314})
+    eq(w.calls, [("prepare", 2)], "engset S 类0 原厂")
     assert not s.bad_writes, s.bad_writes[:8]
     print(f"WIDE ADAPTER UNICORN PASS: {N} checks (animal/submit/"
           "detwin/keep/route/select/jobs/publish/display/outline, "

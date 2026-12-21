@@ -531,7 +531,7 @@ int main(void)
   reset(); tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 1); tw8(AU_DETECT, 2);
   gui(1); MODE = 2; run(3200);
   assert(MODE == 0 && !n_release && strstr(LOG, "DISARM r=19"));
-  assert_hud("请用自动区域或宽区域AF(L)", "Set auto-area or wide L AF");
+  assert_hud("请用自动区域或宽区域AF", "Set auto-area or wide-area AF");
   reset(); tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 6); tw8(AU_DETECT, 0);
   gui(1); MODE = 2; run(3200);
   assert(MODE == 0 && !n_release && strstr(LOG, "DISARM r=20"));
@@ -808,7 +808,7 @@ int main(void)
   reset(); arm_auto(); tw8(AU_MSG + 0x45, 0); run(1500);
   tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 1); run(1500);
   assert(MODE == 2); run(1000); assert(MODE == 0);
-  assert_hud("请用自动区域或宽区域AF(L)", "Set auto-area or wide L AF");
+  assert_hud("请用自动区域或宽区域AF", "Set auto-area or wide-area AF");
   /* 长曝光: 直接请求 20s 等不回闲进恢复+明说等待, 期间
    * AF 消息全乱也不解除; 回闲后按正常节奏继续拍 */
   reset(); cb_mode = 2; arm_trap(); mq(0); run(300);
@@ -885,7 +885,7 @@ int main(void)
    * 取消原因, 一轮读得出来; BOOT 只一行 (第二轮上膛不重复) */
   reset(); arm_auto(); subject(1); mq(0); run(1000);
   assert(n_release == 3);
-  assert(strstr(LOG, "BOOT v=24 cap=131072"));
+  assert(strstr(LOG, "BOOT v=25 cap=131072"));
   assert(strstr(LOG, "ARM mode=2 frames=3") && strstr(LOG, "unf=1"));
   assert(strstr(LOG, "ARMED mode=2") && strstr(LOG, "TRIG mode=2"));
   assert(strstr(LOG, "KEYFOCUS") && strstr(LOG, "out=1"));
@@ -1009,8 +1009,7 @@ int main(void)
   reset(); tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 4);
   tw8(AU_DETECT, 2); lbox(6048, 4024, 0, 0, 2016, 1341); gui(1);
   MODE = 2; run(3200); assert(MODE == 0);
-  assert_hud("请开启宽区域AF(L)侦测",
-             "Turn on wide-area AF L detection");
+  assert_hud("请开启宽区域侦测", "Turn on wide-area detection");
   reset(); WIDE_ON = 1; arm_auto();          /* 自动区域上膛 */
   tw8(AU_MSG + 0x44, 4); lbox(6048, 4024, 0, 0, 2016, 1341);
   run(1500); assert(MODE == 2 && S.phase == AU_PH_WAIT);
@@ -1021,8 +1020,7 @@ int main(void)
   assert(n_release == 3);                    /* 切回宽 L 照拍 */
   reset(); WIDE_ON = 1; arm_auto(); tw8(AU_MSG + 0x44, 1);
   run(2400); assert(MODE == 0);              /* 单点不支持 */
-  assert_hud("请用自动区域或宽区域AF(L)",
-             "Set auto-area or wide L AF");
+  assert_hud("请用自动区域或宽区域AF", "Set auto-area or wide-area AF");
   reset(); WIDE_ON = 1; tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 4);
   tw8(AU_DETECT, 0); lbox(6048, 4024, 0, 0, 2016, 1341); gui(1);
   MODE = 2; run(3200); assert(MODE == 0);    /* a4 关 */
@@ -1032,6 +1030,32 @@ int main(void)
   box(1000, 670, 1200, 1200); mq(0); run(2000);
   assert(!n_release && MODE == 2);           /* 陈旧框不拍 */
   ENG_FROZEN = 0; run(1000); assert(n_release == 3);
+
+  /* 宽 S 自动拍摄: S 框即触发区 (主体框内拍/框外不拍/包区域
+   * 对不上不触发), 开关关具体提示, S<->L 互切不解除 */
+  reset(); WIDE_ON = 1; tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 3);
+  tw8(AU_DETECT, 2); lbox(6048, 4024, 0, 0, 2016, 1341);
+  tw8(AU_AFPKT + 0x44, 3); gui(1);
+  MODE = 2; run(800); assert(S.phase == AU_PH_WAIT);
+  box(1000, 670, 1200, 1200); mq(0); run(1000);
+  assert(n_release == 3);
+  reset(); WIDE_ON = 1; tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 3);
+  tw8(AU_DETECT, 2); lbox(6048, 4024, 0, 0, 2016, 1341);
+  tw8(AU_AFPKT + 0x44, 3); gui(1);
+  MODE = 2; run(800); box(4500, 3000, 1600, 1600); mq(0); run(2000);
+  assert(!n_release && MODE == 2);
+  tw8(AU_MSG + 0x44, 4); tw8(AU_AFPKT + 0x44, 4); run(1500);
+  assert(MODE == 2 && S.phase == AU_PH_WAIT);   /* S->L 不解除 */
+  reset(); tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 3);
+  tw8(AU_DETECT, 2); lbox(6048, 4024, 0, 0, 2016, 1341);
+  tw8(AU_AFPKT + 0x44, 3); gui(1);
+  MODE = 2; run(3200); assert(MODE == 0);
+  assert_hud("请开启宽区域侦测", "Turn on wide-area detection");
+  reset(); WIDE_ON = 1; tw8(AU_MSG + 0x45, 2); tw8(AU_MSG + 0x44, 3);
+  tw8(AU_DETECT, 2); lbox(6048, 4024, 0, 0, 2016, 1341);
+  tw8(AU_AFPKT + 0x44, 4); gui(1);   /* 显示包仍是 L: 框不认 */
+  MODE = 2; run(800); box(1000, 670, 1200, 1200); mq(0); run(2000);
+  assert(!n_release && MODE == 2);
 
   printf("test_auto_host PASS (hud=%d)\n", n_hud);
   return 0;

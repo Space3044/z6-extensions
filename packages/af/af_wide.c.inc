@@ -1,19 +1,25 @@
-/* 宽区域 AF (L) 侦测 (2026-12-20): 原厂主体侦测引擎每帧都在
- * 跑, 结果被区域门扔掉; 本模块把宽 L 接进原厂自己的 CV 提交/
+/* 宽区域侦测 (2026-12-20 宽 L, v25 扩宽 S): 原厂主体侦测
+ * 引擎每帧都在跑, 结果被区域门扔掉; 本模块把宽 S/L 接进原厂自己的 CV 提交/
  * 状态机/选点/发布/显示, 不自做识别. 机制与已验证参数来自
  * WonderLantern wonder-lantern-z7 的 wide_area_af_z7.S
  * (MIT, Copyright (c) 2026 WonderLantern), 地址/别名/门控按
  * Z6 C 3.80 实测重定, 走本项目自己的固件宿主
- * (loader/src/wide_af_host.py: 十二处接触点 + 分派核 + setter,
+ * (loader/src/wide_af_host.py: 十六处接触点 + 分派核 + setter,
  * 逻辑全在本包), 不移植 WonderLantern 核心.
  *
- * 口径 (用户拍板): 开关「宽区域AF(L)侦测」默认 OFF 记卡
+ * 口径 (用户拍板): 开关「宽区域侦测」默认 OFF 记卡
  * (AF.CFG byte15), 跟随原厂 a4 四档 (关/仅人脸/人脸人眼/动物,
  * 本包不自设档位不翻译), 一期只照片 (宿主核判照片/视频字节,
- * 视频窗尺寸点根本没钩, 视频完全原厂), 只认宽 L (区域 4),
- * 宽 S 不碰. 探针真机已答脱手检测/三槽/框外主体在槽
- * (2026-12-20), 自动拍摄主体已放宽到宽 L (af_auto.c.inc:
- * L 框即触发区、先过滤槽再选最大、引擎新鲜度门).
+ * 视频窗尺寸点根本没钩, 视频完全原厂). v25 (2026-12-21) 扩到宽 S (区域 3), 开关改名「宽区域侦测」一管
+ * S+L, 配置位不变: 宿主十六接触点只判照片/视频+魔数,
+ * 区域判据全在本包, 故只换包. 固件实证: S 框同 ctx+0xe4
+ * (PDAF 设置无条件读), 引擎模式字 S=2/L=3/自动=4
+ * (0x100e78dc tbb), S 在 PDAF 本来 r7=1 主体窗只差模式
+ * 参数 (0x101140e8 tbb; L r7=0), 外框样式=区域 (S=3/L=4,
+ * 0x10367a96 尺寸表不同, 不许写死 4). 钉眼标志改存原
+ * 模式字, 消息前照写回 (S 回 2 报 area3). 探针真机已答脱手检测/三槽/框外主体在槽
+ * (2026-12-20), 自动拍摄主体已放宽到宽 S/L (af_auto.c.inc:
+ * 区域框即触发区、先过滤槽再选最大、引擎新鲜度门).
  *
  * 适配器合同 (宿主头注): 永不返回, 进门 r0-r11/lr/sp 与原厂
  * 钩点逐位相同 (r12=适配器地址, 标志未定义), 自己绝对地址
@@ -195,8 +201,9 @@ __asm__(
     "    cmp r6, #0\n"
     "    beq .Lafw_submit\n"
     "    ldrb.w r0, [r6, #0x20]\n"
-    "    cmp r0, #4\n"
-    "    bne .Lafw_submit\n"
+    "    subs r0, #3\n"               /* 宽 S=3 / 宽 L=4 (框同 ctx+0xe4) */
+    "    cmp r0, #1\n"
+    "    bhi .Lafw_submit\n"
     AFW_COUNT(1)
     "    ldrb.w r0, [r6, #0x38]\n"
     "    afw_require r0, .Lafw_submit\n"
@@ -252,8 +259,11 @@ __asm__(
     ".hidden afw_animal\n.thumb_func\nafw_animal:\n"
     "    cmp r0, #6\n"
     "    beq .Lafw_animal_stage\n"
+    "    cmp r0, #3\n"
+    "    beq .Lafw_animal_wide\n"
     "    cmp r0, #4\n"
     "    bne .Lafw_animal_original\n"
+    ".Lafw_animal_wide:\n"
     "    ldr.w r12, [r5, #0xf6c]\n"
     "    cmp r12, #0\n"
     "    beq .Lafw_animal_original\n"
@@ -287,8 +297,11 @@ __asm__(
     ".hidden afw_keep\n.thumb_func\nafw_keep:\n"
     "    cmp r5, #6\n"
     "    beq .Lafw_keep_subject\n"
+    "    cmp r5, #3\n"
+    "    beq .Lafw_keep_wide\n"
     "    cmp r5, #4\n"
     "    bne .Lafw_reset_subject\n"
+    ".Lafw_keep_wide:\n"
     "    ldr.w r12, [r2, #0xf6c]\n"
     "    cmp r12, #0\n"
     "    beq .Lafw_reset_subject\n"
@@ -311,8 +324,11 @@ __asm__(
     ".hidden afw_route\n.thumb_func\nafw_route:\n"
     "    cmp r0, #6\n"
     "    beq .Lafw_route_subject\n"
+    "    cmp r0, #3\n"
+    "    beq .Lafw_route_wide\n"
     "    cmp r0, #4\n"
     "    bne .Lafw_route_background\n"
+    ".Lafw_route_wide:\n"
     "    ldr.w r12, [r5, #0x1c]\n"
     "    cmp r12, #0\n"
     "    beq .Lafw_route_background\n"
@@ -398,8 +414,11 @@ __asm__(
     ".hidden afw_publish\n.thumb_func\nafw_publish:\n"
     "    cmp r0, #6\n"
     "    beq .Lafw_publish_subject\n"
+    "    cmp r0, #3\n"
+    "    beq .Lafw_publish_wide\n"
     "    cmp r0, #4\n"
     "    bne .Lafw_publish_area\n"
+    ".Lafw_publish_wide:\n"
     "    bl afw_enabled\n"
     "    cbz r0, .Lafw_publish_area\n"
     "    ldrb.w r0, [r4, #0x20]\n"
@@ -449,8 +468,11 @@ __asm__(
     "    ldrb.w r3, [r1, #0x44]\n"
     "    cmp r3, #6\n"
     "    beq .Lafw_disp_subject_pos\n"
+    "    cmp r3, #3\n"
+    "    beq .Lafw_disp_wide_pos\n"
     "    cmp r3, #4\n"
     "    bne .Lafw_disp_stock_pos\n"
+    ".Lafw_disp_wide_pos:\n"
     "    ldrb r3, [r4, #2]\n"
     "    subs r3, #5\n"
     "    cmp r3, #1\n"
@@ -479,8 +501,11 @@ __asm__(
     "    ldr r0, [r1, #0x6c]\n"
     "    cbz r0, .Lafw_outline_skip\n"
     "    ldrb r2, [r0, #0x44]\n"
+    "    cmp r2, #3\n"
+    "    beq .Lafw_outline_wide\n"
     "    cmp r2, #4\n"
     "    bne .Lafw_outline_skip\n"
+    ".Lafw_outline_wide:\n"
     "    ldrb r2, [r5, #4]\n"
     "    subs r2, #5\n"
     "    cmp r2, #1\n"
@@ -505,7 +530,7 @@ __asm__(
     "    mov r0, r5\n"
     "    movw r1, #0x258\n"
     "    afw_call 0x10170f2d\n"          /* zero */
-    "    movs r0, #4\n"
+    "    ldrb r0, [r8, #0x44]\n"      /* 样式=区域: S=3/L=4, 外框尺寸表不同 */
     "    strb r0, [r5, #4]\n"
     "    ldr r0, =afw_af_display\n"
     "    ldr r0, [r0, #0x40]\n"
@@ -553,11 +578,12 @@ __asm__(
     /* 显示门: 当帧字段同帧 + 实况一致 (区域/a4 刚切时别画). */
     "afw_display_subject:\n"
     "    ldrb r2, [r0, #0x44]\n"
-    "    cmp r2, #4\n"
-    "    bne .Lafw_display_no\n"
-    "    ldr r2, =afw_af_msg\n"
-    "    ldrb r2, [r2, #0x44]\n"
-    "    cmp r2, #4\n"
+    "    subs r3, r2, #3\n"
+    "    cmp r3, #1\n"
+    "    bhi .Lafw_display_no\n"
+    "    ldr r3, =afw_af_msg\n"
+    "    ldrb r3, [r3, #0x44]\n"
+    "    cmp r2, r3\n"                 /* 包与实况区域须同为 S 或同为 L */
     "    bne .Lafw_display_no\n"
     "    ldr r2, =afw_a4\n"
     "    ldrb r2, [r2]\n"
@@ -605,12 +631,12 @@ __asm__(
     ".p2align 2\n.global afw_pdaf\n"
     ".hidden afw_pdaf\n.thumb_func\nafw_pdaf:\n"
     AFW_PD_ENTRY
-    "    cbnz r7, .Lafw_pdaf_stock\n"
-    "    cmp r9, #0\n"
+    "    cmp r9, #0\n"                 /* ctx 跟踪 0 且主体状态非零 */
     "    beq .Lafw_pdaf_stock\n"
     "    ldrb r1, [r4]\n"
-    "    cmp r1, #4\n"
-    "    bne .Lafw_pdaf_stock\n"
+    "    subs r1, #3\n"                /* S 本来 r7=1 主体窗, 只差模式参数; */
+    "    cmp r1, #1\n"                 /* L r7=0 大区域 (原厂 tbb 0x101140e8) */
+    "    bhi .Lafw_pdaf_stock\n"
     "    push {r0, r1, r2, r3, lr}\n"
     "    bl afw_enabled\n"
     "    cbnz r0, .Lafw_pdaf_en\n"
@@ -644,8 +670,11 @@ __asm__(
     "    ldrb.w r1, [r4, #333]\n"
     "    cmp r1, #6\n"
     "    beq .Lafw_desc_subject\n"
+    "    cmp r1, #3\n"
+    "    beq .Lafw_desc_wide\n"
     "    cmp r1, #4\n"
     "    bne .Lafw_desc_clear\n"
+    ".Lafw_desc_wide:\n"
     "    push {r0, r1, r2, r3, lr}\n"
     "    bl afw_enabled\n"
     "    cbnz r0, .Lafw_desc_en\n"
@@ -759,8 +788,9 @@ __asm__(
     "    afw_call 0x10164bfb\n"          /* GetInfoData */
     AFW_PROBE_GID
     "    uxtb r0, r0\n"
-    "    cmp r0, #4\n"
-    "    bne .Lafw_disabled\n"
+    "    subs r0, #3\n"                /* 实时宽 S 或宽 L */
+    "    cmp r0, #1\n"
+    "    bhi .Lafw_disabled\n"
     "    ldr r0, =afw_a4\n"
     "    ldrb r0, [r0]\n"
     "    afw_require r0, .Lafw_disabled\n"
@@ -803,7 +833,8 @@ __asm__(
     "    bx lr\n"
 
     /* 钉眼标志字 (包体 RAM, AF 任务单写者): 本帧模式字是我们
-     * 写的 4 = 1. 每帧 engset 先清, engmsg 只认它恢复. */
+     * 写的 4 = 原模式字 (S=2/L=3), 0 = 没写. 每帧 engset 先清,
+     * engmsg 只认它恢复. */
     ".p2align 2\n.global afw_nail_flag\n"
     ".hidden afw_nail_flag\nafw_nail_flag: .word 0\n"
 #ifdef AF_WIDEL_PROBE
@@ -1051,21 +1082,25 @@ void afw_nail_set(u32 ws)
   u32 d = AU_RD32(0xC219527Cu);
   if (d < 0xC2152370u || d + 0x400u > 0xC2152370u + 8u * 0xC30u)
     goto out;
-  if (AU_RD8(d + 0x14D) != 4) {
+  { u32 area = AU_RD8(d + 0x14D);
+    if (area - 3u > 1u) {         /* 只宽 S=3 / 宽 L=4 */
 #ifdef AF_WIDEL_PROBE
-    if (AU_RD8(d + 0x14D) == 6) AFW_NC(p, 9, h);   /* es6 */
+      if (area == 6) AFW_NC(p, 9, h);   /* es6 */
 #endif
-    goto out;
-  }
-  { u32 mode = AU_RD32(ws + 0x10), cls = AU_RD32(d + 0x178);
+      goto out;
+    }
+    /* 引擎模式字原厂 tbb (0x100e78dc): S=2 / L=3 / 自动=4.
+     * 只认当帧区域对应的那个值, 对不上不写 (fail-closed). */
+    u32 want = area - 1u, mode = AU_RD32(ws + 0x10),
+        cls = AU_RD32(d + 0x178);
 #ifdef AF_WIDEL_PROBE
-    AFW_NC(p, 1, h);              /* esL */
-    AFW_NC(p, mode == 3 ? 3 : 4, h);
+    AFW_NC(p, 1, h);
+    AFW_NC(p, mode == want ? 3 : 4, h);
     AFW_NC(p, cls <= 2 ? 5 + cls : 8, h);
 #endif
-    if (mode == 3 && cls - 1u <= 1u) {
+    if (mode == want && cls - 1u <= 1u) {
       AFW_WR32(ws + 0x10, 4);
-      afw_nail_flag = 1;
+      afw_nail_flag = want;       /* 标志即原模式字, 恢复照写回 */
 #ifdef AF_WIDEL_PROBE
       AFW_NC(p, 2, h);            /* esgo: 真写 4 */
 #endif
@@ -1108,7 +1143,7 @@ void afw_nail_restore(u32 ws)
   (void)mode;
 #endif
   if (afw_nail_flag) {
-    AFW_WR32(ws + 0x10, 3);       /* 消息 area 仍报宽 L */
+    AFW_WR32(ws + 0x10, afw_nail_flag);  /* S 回 2 / L 回 3: 消息 area 原样 */
     afw_nail_flag = 0;
   }
 }

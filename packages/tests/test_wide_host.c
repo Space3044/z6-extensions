@@ -169,7 +169,7 @@ int main(void)
     tw32(0xC219527Cu, d); tw8(d + 0x14D, 4); tw32(d + 0x178, 1);
     tw32(ws + 0x10, 3); tw32(AU_INPUT, 0x80000000u);
     afw_nail_set(ws);
-    assert(tm32(ws + 0x10) == 4 && afw_nail_flag == 1);
+    assert(tm32(ws + 0x10) == 4 && afw_nail_flag == 3);  /* 标志即原模式字 */
     tw16(ws + 0xD314 + 0xC8, 3000); tw16(ws + 0xD314 + 0xCA, 1500);
     tw32(ws + 0x80, 1);
     afw_nail_restore(ws);
@@ -186,6 +186,16 @@ int main(void)
     assert(tm32(ws + 0x10) == 4 && p->nail[2].seq == 1);
     tw32(0xC219527Cu, 0xDEADBEEFu); tw32(ws + 0x10, 3);
     afw_nail_set(ws); assert(tm32(ws + 0x10) == 3 && !afw_nail_flag);
+    /* 宽 S: area3 模式2 类1 -> 4, 恢复 2; 模式3 意外不写; 类0 原厂 */
+    tw32(0xC219527Cu, d); tw8(d + 0x14D, 3); tw32(d + 0x178, 1);
+    tw32(ws + 0x10, 2); afw_nail_set(ws);
+    assert(tm32(ws + 0x10) == 4 && afw_nail_flag == 2);
+    afw_nail_restore(ws);
+    assert(tm32(ws + 0x10) == 2 && afw_nail_flag == 0);
+    tw32(ws + 0x10, 3); afw_nail_set(ws);
+    assert(tm32(ws + 0x10) == 3 && !afw_nail_flag);
+    tw32(d + 0x178, 0); tw32(ws + 0x10, 2); afw_nail_set(ws);
+    assert(tm32(ws + 0x10) == 2 && !afw_nail_flag);
     tw32(AU_INPUT, 0); }
   /* 满上限截断停记, 不回卷 */
   p->len = AFW_LOG_CAP - 25; memset(p->log + p->len, 0, 25); p->stopped = 0;

@@ -97,9 +97,8 @@ ROWS = [
     ("AF-C 对焦框绿色", "Green AF-C points", 0x1),
     ("AF-C 增强", "AF-C enhancement", 0x8),
     ("3D 跟踪", "3D tracking", 0x4),
-    # 宽 L 位 0x20: 0x10 是行编码模式位, 永久留空 (别顺手补齐);
-    # 英文正好 24 单元顶格, 一个字符不许再加.
-    ("宽区域AF(L)侦测", "Wide-area AF L detection", 0x20),
+    # 宽区域位 0x20: 0x10 是行编码模式位, 永久留空 (别顺手补齐).
+    ("宽区域侦测", "Wide-area detection", 0x20),  # 管宽 S+L; 配置位/CFG byte15 不动
     ("陷阱对焦", "Trap focus", 0x31),
     ("自动拍摄", "Auto capture", 0x32),
 ]
@@ -230,7 +229,7 @@ assert STATE_SIZE <= 4091, STATE_SIZE   # INIT adr.w state imm12
 # +0x31c C 状态, 其后 choice 描述符/字段/语种 (CHOICE_*_OFF).
 
 CONFIG = dict(
-    file="AF.PATCH", version=24,
+    file="AF.PATCH", version=25,
     pkg=0x41463031, name="AF",      # 'AF01', 与现行 pkg_id 无撞
     order_key=350,                  # 方案 B: 像素变化 150 之后, 遥控快门 360 前
     summary_prio=0, summary=False,
@@ -503,6 +502,11 @@ af_sw_field:
     movw r1, #0x7430
     movt r1, #0xc1f9
     ldrb r1, [r1]
+    cmp r1, #3
+    bne.w af_sw_fchk4
+    adr.w r0, af_afs_str
+    bx lr
+af_sw_fchk4:
     cmp r1, #4
     bne.w af_sw_fnorm
     adr.w r0, af_afl_str
@@ -1142,6 +1146,8 @@ af_off_str:
     .byte {", ".join(str(b) for b in b"OFF" + bytes(1))}
 af_afl_str:
     .byte {", ".join(str(b) for b in b"AF-L" + bytes(4))}
+af_afs_str:
+    .byte {", ".join(str(b) for b in b"AF-S" + bytes(4))}
 af_cfg_path:
     .byte {", ".join(str(b) for b in cfg_path)}
 {sw_labels}af_ch_count_fn:
@@ -1314,8 +1320,8 @@ af_choice_labels:
         ("请关闭包围曝光", "Turn off bracketing"),
         ("请开启主体检测或运动", "Enable subject or motion"),
         ("主体检测需要自动对焦", "Subject detection needs AF"),
-        ("请用自动区域或宽区域AF(L)", "Set auto-area or wide L AF"),
-        ("请开启宽区域AF(L)侦测", "Turn on wide-area AF L detection"),
+        ("请用自动区域或宽区域AF", "Set auto-area or wide-area AF"),
+        ("请开启宽区域侦测", "Turn on wide-area detection"),
         ("请开启人脸人眼检测", "Turn on face/eye detection"),
         ("自动拍摄不支持B门", "Auto capture: no Bulb/Time"),
         ("无限远", "Infinity"),       # 距离 HUD (af_colour_distance)
