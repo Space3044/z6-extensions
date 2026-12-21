@@ -259,7 +259,8 @@ next shot.
   `0x40000` B (~1.37 s), input read capped at 1.25 MiB (`0x140000`).
 - Trigger is firmware-side (passive tap on the stock callback common to all
   three exposure routes; stock callback first, then queue playback). **No
-  silent/electronic/mechanical gating** — mechanical shutter sounds too.
+  silent/electronic/mechanical gating in code** — but the mechanical
+  shutter does not play the custom sound; do not describe it as sounding.
   **No resident suppression of stock beeps**: the audio channel is held only
   during own playback (~0.4 s typical); while a stock beep plays, previews
   yield and exposure sounds are held until the stock state event. There is
