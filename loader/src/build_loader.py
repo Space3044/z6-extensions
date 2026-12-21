@@ -221,7 +221,12 @@ persisted on, standby wake, no card and NN stability were
 not itemised), then discovers
 packages by FILESVC op24 scandir (two passes, masks
 0x27+0x07, callback in the FILESVC task only copies names),
-keeps *.PATCH (case-folded suffix, name <=12), sorts by name,
+keeps *.PATCH and *.PAT (case-folded suffix, name <=12;
+stock FILESVC delivers only 8.3 short names on FAT12/16/32,
+so AF.PATCH enumerates there as AF.PAT, while exFAT gives the
+long name; the enumerated name is the one opened, package
+identity is META pkg_id plus the four-layer validation, and
+"._" AppleDouble sidecars are skipped), sorts by name,
 caps at 16 (truncation logged), and loads each in order.
 WL.PATCH is an ordinary package name; SLOW.PATCH / DEMO.PATCH
 register menu rows with the host (MENU.PATCH is retired). Per package:
@@ -237,7 +242,11 @@ later packages, EXCEPT page-table assertion (S=0b), readback
 happened, no rollback). WL.LOG gets one line per package
 (name, S=, E=, T=, B=, M= magic even on INIT failure, P=pkg_id;
 P=00000000 = legacy no-META). No packages: one WL.PATCH S=02
-line, as before. No card: silent give-up, as before.
+line whose M is the stock scan error verbatim when the scan
+failed, else 0xCC<enumerated:12 bits><name/suffix rejects:12
+bits> (callback entries over both passes, counts clamped at
+0xfff; directories, duplicates and the 16-cap count as
+enumerated only). No card: silent give-up, as before.
 """
 import binascii
 import hashlib
@@ -495,6 +504,17 @@ META_REGISTER = MULTI_BASE + 8  # stub: meta_register
 EDIT_FORBIDDEN = MULTI_BASE + 12  # stub: edit_forbidden
 COLLECT_CB = MULTI_BASE + 16    # stub: collect_cb (via RAM stub)
 MAX_PACKAGES = 16
+# Scan fragment (collect callback + S=02 diagnostic) in the H
+# cave after the wide-area AF host.  The A-cave collect chunk
+# ends exactly at menu_host.F_EXIT and the multi chunk exactly
+# at menu_host.F_OPEN2, so the FAT short-name scan cannot grow
+# in place; the A chunk keeps the stable stubs, name_cmp and
+# fold_char, and the H fragment (already in the resident CRC
+# and the package-EDITS forbidden span, stock-zero and
+# pointer-audited with the H cave below) holds the callback.
+# H is past b.w/bl range of A, so both directions go through
+# movw/movt/bx ip tail stubs, as the lamp and wide hosts do.
+SCAN_FRAG = 0x111CB4E0         # +0 collect_cb, +4 scan_diag
 META_CHUNK = 0x1002DB10        # meta_check, <=0x278 (register chunk)
 REG_CHUNK = 0x1002D8B0         # meta_register/edit_forbidden, <=0x204
 # Result codes added: 0x10 dup pkg_id, 0x11 dependency missing,
@@ -2271,6 +2291,7 @@ task_register_abs:
 # scan_rc 0x908, ok 0x90c, fail 0x910, idx 0x914, client 0x918,
 # path 0x91c..0x93c, cb stub 0x93c..0x95c, line buf 0x95c..0x9ac,
 # tmp 0x9ac..0x9bc, out scratch 0x9bc, log len 0x9c0,
+# scan enumerated 0x9c4, scan name/suffix rejects 0x9c8,
 # log buffer 0xa00..0x1400 (whole-buffer flush per line).
 # Registry entry 128B: pkg,ver,tail,tail_len,n_res,pad,res[8]x12.
 # META payload: pkg,ver,flags,n_deps,n_res,name[16],deps[],res[].
@@ -2463,8 +2484,7 @@ mr_done_loop:
     movw r0, #0xf812
     movt r0, #0x1002
     movs r1, #2
-    add r2, r4, #0x900
-    ldr r2, [r2, #8]
+    bl #{SCAN_DIAG:#x}
     bl #{sym['special_line']:#x}
 mr_trunc_check:
     add r0, r4, #0x900
@@ -2522,14 +2542,25 @@ mr_fallback:
 """
 
 
-COLLECT_CHUNK = 0x1002FE14     # collect_cb, <=404 (PTP..focal tramp)
+COLLECT_CHUNK = 0x1002FE14     # stubs + name_cmp/fold_char, to F_EXIT
 NAME_CMP = COLLECT_CHUNK + 4   # stub
+FOLD_CHAR = COLLECT_CHUNK + 8  # stub
+SCAN_DIAG = COLLECT_CHUNK + 12  # stub: long jump to scan_diag
 
 def _collect_asm(sym):
-    bc = sym["byte_copy"]
     return f"""
-    b.w collect_cb
+    b.w collect_long
     b.w name_cmp
+    b.w fold_char
+    b.w diag_long
+collect_long:
+    movw ip, #{(SCAN_FRAG | 1) & 0xFFFF:#x}
+    movt ip, #{(SCAN_FRAG | 1) >> 16:#x}
+    bx ip
+diag_long:
+    movw ip, #{(SCAN_FRAG + 5) & 0xFFFF:#x}
+    movt ip, #{(SCAN_FRAG + 5) >> 16:#x}
+    bx ip
 
 name_cmp:
     push.w {{r4, r5, r6, lr}}
@@ -2569,65 +2600,116 @@ fold_char:
     subs r0, #0x20
 fc_done:
     bx lr
+"""
+
+
+def _scan_asm(sym):
+    # H-cave scan fragment.  collect_cb(entry, ctx) runs in the
+    # FILESVC task and only copies names: non-directory entries
+    # whose enumerated name is 5..12 printable chars without a
+    # path or wildcard character, does not start "._", and ends
+    # case-folded ".PATCH" (exFAT long name) or ".PAT" (the 8.3
+    # short name stock FILESVC delivers on FAT12/16/32, where
+    # AF.PATCH enumerates as AF.PAT and a short-name collision
+    # as a unique AF~1.PAT).  ".PAT" is a prefix of the stored
+    # ".PATCH", so one compare loop tries six chars, then four.
+    # The name kept is the enumerated one, so multi_run opens
+    # exactly what the filesystem delivered; a stray .PAT file
+    # on exFAT reaches the same four-layer validation as any
+    # .PATCH and is zero-write rejected there.  "._" covers the
+    # AppleDouble sidecars a Mac copy leaves (._AF.PATCH already
+    # matched the old suffix and wasted one of the 16 slots;
+    # on FAT their short names are writer-dependent, so this
+    # only removes the certain spelling and validation remains
+    # the backstop).  Counters in the context: +0x9c4 every
+    # callback entry over both passes, +0x9c8 entries rejected
+    # for name shape or suffix (directories, duplicates and
+    # the 16-cap are not rejects).  scan_diag(r4=ctx) -> r2 is
+    # the S=02 log M field, preserving r0/r1: the stock scan
+    # error verbatim when scan_rc is nonzero, else
+    # 0xCC000000 | min(enumerated,0xfff)<<12 | min(rejects,0xfff).
+    bc = sym["byte_copy"]
+    return f"""
+    b.w collect_cb
+    b.w scan_diag
 
 collect_cb:
     push.w {{r4, r5, r6, r7, r8, lr}}
     mov r7, r0
     mov r8, r1
+    ldr r0, [r8, #0x9c4]
+    adds r0, #1
+    str r0, [r8, #0x9c4]
     ldrb r0, [r7, #0x20e]
     tst.w r0, #0x10
     bne.w cc_ret0
     movs r6, #0
 cc_len:
     cmp r6, #13
-    bhs.w cc_ret0
+    bhs.w cc_reject
     ldrb r0, [r7, r6]
     cmp r0, #0
     beq.w cc_len_done
     cmp r0, #0x21
-    blo.w cc_ret0
+    blo.w cc_reject
     cmp r0, #0x7e
-    bhi.w cc_ret0
+    bhi.w cc_reject
     cmp r0, #0x5c
-    beq.w cc_ret0
+    beq.w cc_reject
     cmp r0, #0x2f
-    beq.w cc_ret0
+    beq.w cc_reject
     cmp r0, #0x3a
-    beq.w cc_ret0
+    beq.w cc_reject
     cmp r0, #0x2a
-    beq.w cc_ret0
+    beq.w cc_reject
     cmp r0, #0x3f
-    beq.w cc_ret0
+    beq.w cc_reject
     cmp r0, #0x22
-    beq.w cc_ret0
+    beq.w cc_reject
     cmp r0, #0x3c
-    beq.w cc_ret0
+    beq.w cc_reject
     cmp r0, #0x3e
-    beq.w cc_ret0
+    beq.w cc_reject
     cmp r0, #0x7c
-    beq.w cc_ret0
+    beq.w cc_reject
     adds r6, #1
     b.w cc_len
 cc_len_done:
+    @ the loop above already bounds the name at 12 chars
+    cmp r6, #5
+    blo.w cc_reject
+    ldrb r0, [r7]
+    cmp r0, #0x2e
+    bne.w cc_suffix_len
+    ldrb r0, [r7, #1]
+    cmp r0, #0x5f
+    beq.w cc_reject
+cc_suffix_len:
+    movs r3, #6
     cmp r6, #7
-    blo.w cc_ret0
-    cmp r6, #12
-    bhi.w cc_ret0
-    subs r5, r6, #6
+    bhs.w cc_try
+    movs r3, #4
+cc_try:
+    subs r5, r6, r3
     movs r4, #0
 cc_suffix:
-    cmp r4, #6
+    cmp r4, r3
     bhs.w cc_dedup
     add r0, r5, r4
     ldrb r0, [r7, r0]
-    bl fold_char
+    bl fold_long
     movw r1, #{(REG_CHUNK + 0x1f4) & 0xFFFF:#x}
     movt r1, #{(REG_CHUNK + 0x1f4) >> 16:#x}
     ldrb r1, [r1, r4]
     cmp r0, r1
-    bne.w cc_ret0
+    bne.w cc_try_pat
     adds r4, #1
     b.w cc_suffix
+cc_try_pat:
+    cmp r3, #4
+    beq.w cc_reject
+    movs r3, #4
+    b.w cc_try
 cc_dedup:
     add r0, r8, #0x900
     ldr r5, [r0]
@@ -2638,7 +2720,7 @@ cc_dedup_loop:
     add r0, r8, #0x800
     add r0, r4, lsl #4
     mov r1, r7
-    bl name_cmp
+    bl name_long
     cmp r0, #0
     beq.w cc_ret0
     adds r4, #1
@@ -2650,10 +2732,15 @@ cc_add:
     add r0, r5, lsl #4
     mov r1, r7
     mov r2, r6
-    bl #{bc:#x}
+    bl copy_long
     add r0, r8, #0x900
     adds r5, #1
     str r5, [r0]
+    b.w cc_ret0
+cc_reject:
+    ldr r0, [r8, #0x9c8]
+    adds r0, #1
+    str r0, [r8, #0x9c8]
 cc_ret0:
     movs r0, #0
     pop {{r4, r5, r6, r7, r8, pc}}
@@ -2663,6 +2750,41 @@ cc_trunc:
     str r1, [r0, #4]
     movs r0, #1
     pop {{r4, r5, r6, r7, r8, pc}}
+
+scan_diag:
+    ldr r2, [r4, #0x908]
+    cmp r2, #0
+    bne.w sd_ret
+    movw ip, #0xfff
+    ldr r2, [r4, #0x9c4]
+    cmp r2, ip
+    bls.w sd_enum
+    mov r2, ip
+sd_enum:
+    ldr r3, [r4, #0x9c8]
+    cmp r3, ip
+    bls.w sd_rej
+    mov r3, ip
+sd_rej:
+    lsl r2, r2, #12
+    orr r2, r3
+    movw r3, #0
+    movt r3, #0xcc00
+    orr r2, r3
+sd_ret:
+    bx lr
+fold_long:
+    movw ip, #{(FOLD_CHAR | 1) & 0xFFFF:#x}
+    movt ip, #{(FOLD_CHAR | 1) >> 16:#x}
+    bx ip
+name_long:
+    movw ip, #{(NAME_CMP | 1) & 0xFFFF:#x}
+    movt ip, #{(NAME_CMP | 1) >> 16:#x}
+    bx ip
+copy_long:
+    movw ip, #{(bc | 1) & 0xFFFF:#x}
+    movt ip, #{(bc | 1) >> 16:#x}
+    bx ip
 """
 
 
@@ -3303,9 +3425,9 @@ bc2_done:
         placed.append((addr, code, label))
     # Multi-package chunks in cave free blocks.
     multi_code = assemble(ks, _multi_asm(symbols), MULTI_BASE)
-    assert len(multi_code) <= MULTI_END - MULTI_BASE, \
-        f"multi chunk too big: {len(multi_code)}"
-    _multi_bl = {menu_host.MENU_FINALIZE}
+    assert MULTI_BASE + len(multi_code) <= menu_host.F_OPEN2, \
+        f"multi chunk too big: {len(multi_code)} (F_OPEN2 follows)"
+    _multi_bl = {menu_host.MENU_FINALIZE, SCAN_DIAG}
     check_branches(multi_code, MULTI_BASE, "multi",
                    allowed_bl=_multi_bl, allow_short=True)
     verify_fragment(multi_code, MULTI_BASE, "multi",
@@ -3335,13 +3457,18 @@ bc2_done:
     assert _off + 4 <= 0x1F4, "forbidden table overlaps suffix"
     reg_full[0x1F4:0x1FA] = b".PATCH"
     collect_code = assemble(ks, _collect_asm(symbols), COLLECT_CHUNK)
-    assert COLLECT_CHUNK + len(collect_code) <= 0x1002FFA8, \
-        f"collect chunk too big: {len(collect_code)}"
+    assert COLLECT_CHUNK + len(collect_code) <= menu_host.F_EXIT, \
+        f"collect chunk too big: {len(collect_code)} (F_EXIT follows)"
     check_branches(collect_code, COLLECT_CHUNK, "collect",
                    allow_short=True)
-    verify_fragment(collect_code, COLLECT_CHUNK, "collect",
-                    {symbols["byte_copy"]})
+    verify_fragment(collect_code, COLLECT_CHUNK, "collect", set())
+    scan_code = assemble(ks, _scan_asm(symbols), SCAN_FRAG)
+    assert SCAN_FRAG + len(scan_code) <= wide_af_host.END, \
+        f"scan fragment too big: {len(scan_code)}"
+    check_branches(scan_code, SCAN_FRAG, "scan", allow_short=True)
+    verify_fragment(scan_code, SCAN_FRAG, "scan", set())
     placed.append((COLLECT_CHUNK, collect_code, "collect"))
+    placed.append((SCAN_FRAG, scan_code, "scan"))
     placed.append((MULTI_BASE, multi_code, "multi"))
     placed.append((META_CHUNK, meta_code, "meta"))
     placed.append((REG_CHUNK, bytes(reg_full), "reg"))
@@ -4115,6 +4242,8 @@ bc2_done:
                        wide_af_host.VIDEO_SITE - EG_BASE + 4]) \
         == wide_af_host.VIDEO_OLD, "video window site stock bytes"
     wide_code, wide_stubs = wide_af_host.assemble(ks)
+    assert wide_af_host.BASE + len(wide_code) <= SCAN_FRAG, \
+        "wide-af host reaches the H-cave scan fragment"
     wide_veneer_code, wide_veneer_addrs = \
         wide_af_host.veneers(ks, wide_stubs)
     wide_hook_codes = wide_af_host.hook_patches(
@@ -4122,8 +4251,9 @@ bc2_done:
     print(f"wide-af host: {wide_af_host.BASE:#x}.."
           f"{wide_af_host.BASE + len(wide_code):#x} "
           f"({len(wide_code)}B, H cave, "
-          f"{wide_af_host.END - wide_af_host.BASE - len(wide_code)}B "
-          f"free) set {wide_af_host.SET:#x} veneers "
+          f"{SCAN_FRAG - wide_af_host.BASE - len(wide_code)}B "
+          f"before scan, {wide_af_host.END - SCAN_FRAG - len(scan_code)}B "
+          f"free after it) set {wide_af_host.SET:#x} veneers "
           f"{wide_af_host.VENEER:#x}+{len(wide_veneer_code)}")
     static_patches += [
         (wide_af_host.BASE, bytes(len(wide_code)), wide_code,
@@ -4650,7 +4780,10 @@ bc2_done:
         "multi_package": {
             "max_packages": MAX_PACKAGES,
             "discovery": "FILESVC op24 scandir masks 0x27+0x07, "
-                         "*.PATCH case-folded, name<=12, sorted",
+                         "*.PATCH/*.PAT case-folded (FAT 8.3 "
+                         "short names), name<=12, ._ skipped, "
+                         "sorted; S=02 M=scan error, else "
+                         "0xCC|enumerated12<<12|rejects12",
             "result_codes": {
                 "0x10": "duplicate pkg_id", "0x11": "dependency missing",
                 "0x12": "resource conflict",
@@ -4661,7 +4794,8 @@ bc2_done:
             "chunks": {"multi": [hex(MULTI_BASE), len(multi_code)],
                        "meta": [hex(META_CHUNK), len(meta_code)],
                        "reg": [hex(REG_CHUNK), len(reg_full)],
-                       "collect": [hex(COLLECT_CHUNK), len(collect_code)]},
+                       "collect": [hex(COLLECT_CHUNK), len(collect_code)],
+                       "scan": [hex(SCAN_FRAG), len(scan_code)]},
         },
         "menu_host": {
             "base": hex(menu_host.HOST_BASE),

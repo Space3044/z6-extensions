@@ -170,7 +170,7 @@ Parameters and variants:
 | `assets/chip-alpha-M32-box-64x52.png` / `chip-M32-box-64x52.svg` | Chip-icon alpha PNG (build-required) and its SVG source. No icon generator is included. |
 | `tests/run.sh` | Packs the sample fixtures, then runs the audit and the ten tests below. |
 | `tests/audit_hooks.py` | Hook/data diff audit: 70 hook sites + 28 data differences vs stock. |
-| `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_wide_af_unicorn.py` (wide-L host: 16 sites stock replay, adapter registers, setter; 243 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks). |
+| `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_wide_af_unicorn.py` (wide-L host: 16 sites stock replay, adapter registers, setter; 243 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks) / `test_scan_unicorn.py` (card-scan callback + S=02 diagnostic: FAT short and exFAT long names, collisions, AppleDouble, near suffixes, dedup, 16-cap, counters, scan error verbatim; 58 checks). |
 | `requirements.txt` | keystone-engine 0.9.2, capstone 5.0.9, unicorn 2.1.4 (tests only). |
 
 Tool entries (everything else under `src/` and `third_party/` is an
@@ -203,13 +203,32 @@ by `build_release.py`):
 
 ## Package format and loader contract
 
-Card path `A:\Z6\*.PATCH`: FILESVC op24 scan, case-folded suffix, name
-up to 12 chars, sorted by name, cap 16 (truncation logged); one
+Card path `A:\Z6\*.PATCH`: FILESVC op24 scan (two passes, masks
+0x27+0x07) accepting case-folded `.PATCH` and `.PAT`, name 5..12
+chars, `._` AppleDouble names skipped, sorted by name, cap 16
+(truncation logged). Stock FILESVC delivers only 8.3 short names
+on FAT12/16/32 (AF.PATCH enumerates as AF.PAT, a collision as a
+unique AF~1.PAT) and its open validator rejects a long-name path
+there outright, so the enumerated name is the one opened; exFAT
+gives the long name. Identity is META pkg_id plus the four-layer
+validation, never the filename: a stray .PAT is zero-write
+rejected by validation, and a FAT AppleDouble short name (writer-
+dependent, e.g. `__AF.PAT`) likewise only costs a slot and an
+`S=04` line. The callback and the S=02 diagnostic are the H-cave
+scan fragment (`SCAN_FRAG`, after the wide-area AF host; the
+A-cave collect and multi chunks end exactly at `F_EXIT`/`F_OPEN2`),
+reached by movw/movt tail stubs, H being past b.w range of A. One
 package file at most 1 MiB (`0x100000`; over that, or under the
 24 B header, is `S=04`). Log
 `A:\Z6\WL.LOG`: first the `LOADER S=NN` marker (below), then one
 line per package (`S=/E=/T=/B=/M=/P=`), trailing MENUHOST line.
-No packages: an `S=02` line. No card: silent timeout, no log.
+No packages: an `S=02` line whose M is the stock scan error
+verbatim when the scan failed, else
+`0xCC000000 | min(enumerated,0xfff)<<12 | min(rejects,0xfff)` --
+callback entries over both passes (the marker WL.LOG included)
+and entries rejected for name shape or suffix; directories,
+duplicates and the 16-cap are enumerated only. No card: silent
+timeout, no log.
 
 Boot wait (code and its comment in `src/build_loader.py` are
 authoritative): no initial fixed delay. The callback makes up to
