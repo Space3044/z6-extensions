@@ -29,7 +29,7 @@ rescue package and none may be presented as a safety net.
 | Path | What | Read first |
 | --- | --- | --- |
 | `loader/` | Firmware side: loader, all host APIs, static changes, package format, font tail, hook audit | `loader/AGENTS.md`, `loader/FIRMWARE.md` (every static change/API, resource ledger, new-package entry) |
-| `packages/` | Nine packages: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v55, AF v24, REMOTE v11, LAMP v1, DEMO v4; shared build machinery, tests | `packages/AGENTS.md`, `packages/REGISTRY.md` (sole fixed-number ledger), `packages/README.md` (per-package use and limits) |
+| `packages/` | Nine packages: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v55, AF v25, REMOTE v11, LAMP v1, DEMO v4; shared build machinery, tests | `packages/AGENTS.md`, `packages/REGISTRY.md` (sole fixed-number ledger), `packages/README.md` (per-package use and limits) |
 | `clients/` | REMOTE Bluetooth clients: `band/` Z6CAM v6 for the Xiaomi Band 8 Pro (m67, firmware v1.6.113 only; shutter, background location, time with time zone; standalone + merged watchfaces, explicit-tap load only) and `pc/` Windows PC client + fake camera sharing one protocol implementation. Authentication material and all other local inputs stay out | `clients/AGENTS.md`, then the directory's own |
 | `tools/host-builder/` | Direct-use entry: verifies user stock files by size and SHA-256, builds `EG162080.BIN`, and by default writes it only if it matches the pinned batch byte-for-byte (`--allow-unpinned`/`--no-font` are the development/bring-up exceptions) | its `AGENTS.md` (BATCH pin rules) |
 | `tools/pixel-merge-pc/` | PC pixel-shift merger (4/8/16/32; 8 is half measured, half interpolated) | `tools/AGENTS.md` |

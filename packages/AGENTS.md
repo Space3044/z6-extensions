@@ -18,7 +18,7 @@ beyond what package work needs.
 - Current batch `release-8c77cba8` (resident
   `0x237d3fd2`; EG 34,815,510 B, SHA-256
   `8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`).
-  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v55, AF v24,
+  Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v55, AF v25,
   REMOTE v11, LAMP v1, DEMO v4 (REMOTE v10 is superseded; do not
   use it). `S=01` in `WL.LOG` means only that a package loaded;
   never tick a function off from the load result alone. Boot wait:
@@ -156,11 +156,11 @@ size, tail size, and SHA-256.
 | `pixel/pixel_pkg.py` (7584 lines) / `pixel/build.py` | PIXEL v55: menu + calibration submenu, arming and full-press interception (input slot 1), series state machine, settings snapshot/restore, HUD banners, calibration and marking orchestration, `PIXEL.CFG` / `PIXELCAL.DAT`. |
 | `pixel/cal_core.c` (2010 lines) / `pixel/cal_core.h` (211 lines) | Freestanding C core, fixed-point, no floating point: in-camera NEF green-subgrid registration + MakerNote marking. Shared by camera blob and host test. |
 | `pixel/cal_blob_build.py` | Build-time clang + ld.lld compile to a position-independent Thumb blob embedded in the TAIL; source-hash cache in the system temp dir; no prebuilt blob/hex in the repo. |
-| `af/af_pkg.py` (1335 lines) / `af/build.py` | AF v24 glue: group 4 parent (seven rows) + group 5/6 nested subpages, nine choice lists, `AF.CFG`, timer chain 0x1E + worker, C blob build (wide-af host address injected from the manifest; `Z6_AF_WIDEL_PROBE=1` is a test-only probe build, never a release package). |
+| `af/af_pkg.py` (1341 lines) / `af/build.py` | AF v25 glue: group 4 parent (seven rows) + group 5/6 nested subpages, nine choice lists, `AF.CFG`, timer chain 0x1E + worker, C blob build (wide-af host address injected from the manifest; `Z6_AF_WIDEL_PROBE=1` is a test-only probe build, never a release package). |
 | `af/af_features.c` / `af/af_features.h` | AF C scheduler (tick/worker split, HUD arbitration) and interface/state layout. |
 | `af/af_colour_distance.c.inc` / `af/af_tracking.c.inc` | Green AF-C points + MF distance display; 3D handoff + AF-C enhancement state machine. |
 | `af/af_lv.c.inc` | Live-view grey frame in-package (moved from the firmware G cave, same ABI/validation chain): seven RAM slot swap on arming, synchronous job copy, double buffer, stock restore on release; single consumer, state malloc'd once behind a package-RAM pointer word. |
-| `af/af_wide.c.inc` | Wide-area AF (L) adapters for the firmware host's sixteen sites (photo only, stock a4, L-box filtering, in-box subject focus drive) plus the auto-capture L-box snapshot; probe logging only under `AF_WIDEL_PROBE`. |
+| `af/af_wide.c.inc` | Wide-area (S)/(L) adapters for the firmware host's sixteen sites (photo only, stock a4, area-box filtering, in-box subject focus drive; the auto-capture area-box snapshot is in `af_auto.c.inc`); probe logging only under `AF_WIDEL_PROBE` (the probe's sampling still covers wide (L)/auto-area only). |
 | `af/af_auto.h` / `af/af_auto.c.inc` / `af/af_motion.c.inc` | Trap focus + auto capture parameters/state machines; grey-frame motion difference + in-package lv adapter. Version semantics are recorded in the headers — read them before editing. |
 | `remote/remote_pkg.py` (762 lines) / `remote/build.py` | REMOTE v11 glue: menu switch, `REMOTE.CFG` (only file IO; no card log), timer 0x26 poll, stock CURRENT_TIME callback wrapper + code-frame queue, build-time stock-EG Bluetooth evidence assertions, C blob build. |
 | `remote/remote_features.c` | REMOTE C core: stock-state-machine wireless bring-up, daily advertising, wake restore/bounded recovery, shot queue + simulated keys. |
@@ -458,11 +458,11 @@ next shot.
   NEF/RAW. No in-camera merge (settled design: too slow in camera); the PC merge tool is
   `../tools/pixel-merge-pc/`, not in this directory. Absent = no row, no full-press interception, stock.
 
-### AF v24
+### AF v25
 
 - 对焦扩展 / Focus extensions (350), subpage group 4 (seven rows: MF
   distance display, Green AF-C points, AF-C enhancement, 3D tracking,
-  Wide-area AF L detection, then Trap focus and Auto capture entries), nested group 5 (trap, 3
+  Wide-area detection, then Trap focus and Auto capture entries), nested group 5 (trap, 3
   rows) and group 6 (auto, 8 rows) via firmware `menu_sub_open`. Value
   column blank when idle (a count would mislead), TRAP/AUTO when armed.
   Timer 0x1E (survive), one worker, no input slot, no EDITS, **no card log** (there is no AF log to collect). Video is never touched; both
@@ -473,20 +473,27 @@ next shot.
   off/video. Tracking hands a stable in-focus subject to the stock
   coordinate request; locking stock calls run only in the worker.
   Range lock is **not** implemented.
-- Wide-area AF (L) detection: default OFF, persisted (`AF.CFG`
-  byte15). Photo only; follows stock a4 (off/face/face+eye/animal);
-  detection window follows the L-box centre, only subjects whose
-  centre is inside the L box are accepted, subject box shown with
-  the L outline kept, and focus follows the in-box subject: three
-  further stock area gates (PDAF window large-area route, frame
-  descriptor subject block, AF-task engine mode word) are restored
-  to the stock subject path only for a qualified in-box subject --
-  the mode word is written 4 for the engine run and restored to 3
-  before the result message, so geometry, display and message area
-  stay wide (L) and genuine auto-area is never touched. No
-  qualified subject (or subject outside the box) = stock wide-area
-  focus that frame, no hysteresis, never an out-of-box subject.
-  Wide (S) and video are stock; switch off or package absent =
+- Wide-area detection: one switch for wide-area (S) and (L),
+  default OFF, persisted (`AF.CFG` byte15, same configuration bit
+  as the earlier wide-(L)-only switch). Photo only; follows stock
+  a4 (off/face/face+eye/animal); the S and L boxes share one stock
+  source, the detection window follows the current area-box centre,
+  only subjects whose centre is inside the area box are accepted,
+  the subject box is shown with the current area's outline kept at
+  its stock size (outline style = area, never hard-coded), and
+  focus follows the in-box subject: three further stock area gates
+  (PDAF window -- wide (L) takes the large-area route, wide (S) is
+  already a subject window but keeps the wide-area mode parameter
+  -- frame descriptor subject block, AF-task engine mode word) are
+  restored to the stock subject path only for a qualified in-box
+  subject. The mode word is written 4 for the engine run only when
+  it holds exactly the current area's stock value (S=2, L=3) and is
+  restored to that original value before the result message, so
+  geometry, display and message area stay the selected wide area
+  and genuine auto-area is never touched; an unexpected mode word
+  is never written. No qualified subject (or subject outside the
+  box) = stock wide-area focus that frame, no hysteresis, never an
+  out-of-box subject. Video is stock; switch off or package absent =
   stock replay at all sixteen firmware sites. Detection mechanism
   and verified parameters from WonderLantern Z7 wide-area
   detection (MIT); the focus-drive gates are this project's own
@@ -515,12 +522,15 @@ next shot.
   hold, >=700 ms cycle + shutter estimate, **no completion signal on
   the key path** (the direct-release busy bytes never move there,
   camera-proven — never reintroduce that criterion).
-  In wide-area (L) the target area is the L box itself (value
-  column AF-L; the menu full/1/2/1/3 setting is saved but inert,
-  unreadable box = no trigger, no centre fallback), and the
-  subject condition accepts auto-area AF or wide (L) with the
-  detection switch on (in-box subjects only); switching between
-  the two supported configurations does not disarm.
+  In wide-area (S)/(L) the target area is the area box itself
+  (value column AF-S/AF-L; the menu full/1/2/1/3 setting is saved
+  but inert, unreadable box or display data not matching the
+  current area = no trigger, no centre fallback), and the subject
+  condition accepts auto-area AF or wide (S)/(L) with the detection
+  switch on (subjects filtered by the box first, in-box only, stale
+  detection results never trigger); pure motion checks neither area
+  nor the detection switch and uses the area box in wide (S)/(L).
+  Switching between the supported configurations does not disarm.
   Bulb/Time refused; no arming time cap; busy is not failure.
   Half-press AF start must stay at the stock default (AF-ON-only AF
   start means the simulated half-press does not focus).
