@@ -51,6 +51,8 @@ emulator/
 │   ├── exfat.py           生成虚拟卡 exFAT 镜像（含子目录），列出与提取卡上文件
 │   ├── fat32.py           生成虚拟卡 FAT32 镜像（长名与 8.3 短名），列出与提取卡上文件
 │   └── vcard_stub.py      guest 侧 Thumb 扇区读写桩，供 menu_walk.py 注入
+├── .gitignore             构建产物与本地文件排除规则（.build/、.local/、固件与日志等）
+├── .gitattributes         文本文件行尾统一为 LF
 ├── requirements.txt       Python 依赖：numpy、Pillow
 ├── requirements-shoulder.txt  可选依赖：unicorn（肩屏伴随 MCU 代码执行）
 └── requirements-vcard.txt     本项目虚拟卡脚本依赖：keystone-engine
@@ -103,8 +105,13 @@ emulator/
 及上游 `README.md` / `README.zh-CN.md`），路径已适配本仓库布局。
 其中「仓库根目录」在本仓库即 `emulator/`；`testing.md` 为上游在
 其自身布局下的记录，不构成本目录布局的说明；其提及的 GitHub workflow 未随本仓库收录。文档与源码冲突时以源码与 `--help` 为准。本项目对上游
-文档快照的唯一排版修改，是将 `docs/debugging.md` 顶部导航中两处
-乱码分隔符改回间隔号，不涉及任何内容。
+文档快照的修改只有两类：将 `docs/debugging.md` 顶部导航中两处
+乱码分隔符改回间隔号；以及在与本仓库实际不符的篇目
+（`build.md`、`usage.md`、`testing.md`、`firmware.md`、
+`display-counter.md` 与上游 `README.md` / `README.zh-CN.md`）
+顶部加「快照说明」横幅，标注差异（仓库根目录实指 `emulator/`、
+GitHub workflow/CI 未随本仓库收录、等长规则已被超长 MAIN
+补丁放宽）。横幅以下正文保留上游原文。
 
 ### 上游文档导读
 
@@ -126,10 +133,11 @@ emulator/
 - [`docs/firmware.md`](docs/firmware.md)：所需 MAIN 的长度、校验值、
   加载地址与输入错误对照的权威表，本文件的「固件」一节即指向此处；
   唯其中「必须等长」的上游规则已被本项目的超长 MAIN 补丁放宽，
-  现行长度规则以本文件「固件」一节为准（上游快照保留原文）。
+  现行长度规则以本文件「固件」一节为准（快照正文保留原文，
+  差异见该篇顶部横幅）。
 - [`docs/testing.md`](docs/testing.md)：上游在其自身布局下的构建与
-  测试记录；其中 GitHub workflow 与 ZIP 导出
-  未随本仓库收录。
+  测试记录；其中 GitHub workflow/CI 与 ZIP 导出
+  未随本仓库收录，本仓库没有 CI（差异见该篇顶部横幅）。
 - [`docs/usage.md`](docs/usage.md)：网页版命令与键盘映射之外，
   还有会话重建的细节（网格与模式恢复、快门档位不保留）、三种
   CMOS 输入布局与诊断开关。
@@ -368,8 +376,10 @@ python3 scripts/run_session.py smoke 8791 120 -- \
 #              label 端口 超时（秒）
 ```
 
-产出位于 `scripts/` 同级目录：`<label>-status.json`、`<label>-frame.png`、
-`<label>-after-key-*.png/json`、`<label>-server.log`。
+产出位于 `scripts/` 同级目录：`<label>-status.json`（按键前后的
+状态与按键回复／错误都在其中，没有单独的 after-key JSON）、
+`<label>-frame.png`、`<label>-after-key-frame.png`、
+`<label>-server.log`。
 
 ### scripts/exfat.py
 
@@ -422,7 +432,7 @@ guest 侧 Thumb 扇区桩。`menu_walk.py --vcard-img` 时自动注入，无需
 构建位置调整；在本目录下执行）：
 
 ```sh
-# 1. 生成卡镜像：九个功能包放入 Z6/
+# 1. 生成卡镜像：八个日常功能包放入 Z6/（DEMO 仅源码保留，日常不放卡）
 python3 scripts/exfat.py build /tmp/card.img --dir Z6 ../packages/build/*.PATCH
 
 # 2. 无头运行现行固件并挂载虚拟卡
@@ -439,7 +449,10 @@ FAT32 卡以 `scripts/fat32.py` 同样生成（1 GiB 稀疏镜像、8 KiB
 簇、长文件名条目与 8.3 短名并存，命令行与 exfat.py 相同）：
 menu_walk 按引导扇区识别文件系统并向原厂挂载代码报告相应的
 分区类型，此后枚举与打开文件的是原厂 FAT32 代码本身，功能包
-在日志中以短名出现（如 `AF.PAT`）。
+在日志中以短名出现（如 `AF.PAT`）。支持范围为 FAT32 与 exFAT，
+FAT12/16 不在支持范围内；真机 FAT32 全链路（挂载、扫描、配置
+创建与回读、像素扫描与标记、WAV 探活）尚未验证，虚拟卡上
+原厂 FAT32 代码枚举与打开成功不记为真机验证。
 
 ```sh
 python3 scripts/fat32.py build /tmp/card.img --dir Z6 ../packages/build/*.PATCH

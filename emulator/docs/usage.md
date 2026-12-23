@@ -2,6 +2,8 @@
 
 [Home](../README.md) · [Build](build.md) · [Debugging](debugging.md)
 
+> **Snapshot note (this repository):** upstream snapshot, body unchanged. In this repository, "repository root" in this snapshot means the `emulator/` directory of this repository, not the repository top level.
+
 Run the following commands from the repository root, with the virtual environment active and the emulator already built.
 
 ## Shooting view

@@ -2,8 +2,9 @@
 """Headless harness: start tools/interactive.py, poll /api/status, save frame+status, stop.
 
 Usage: run_session.py <label> <port> <timeout_s> -- <extra interactive.py args...>
-Evidence written next to this script: <label>-status.json, <label>-frame.png,
-<label>-after-key-status.json, <label>-after-key-frame.png, <label>-server.log
+Evidence written next to this script: <label>-status.json (both
+statuses and the key reply/error live in it; no after-key JSON),
+<label>-frame.png, <label>-after-key-frame.png, <label>-server.log
 """
 import json, os, re, signal, subprocess, sys, time, urllib.request
 from pathlib import Path

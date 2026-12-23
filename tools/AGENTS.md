@@ -10,10 +10,13 @@
   header, body CRC and resident only, so it cannot distinguish
   package versions that share a resident; exact package bytes are
   the batch `SHA256SUMS` in `../releases/`. Full rules in its own
-  AGENTS.md -- no decryption, keys or firmware here, no published
-  release ZIP or prebuilt package download exists yet, update the
-  pin in the same change that cuts a firmware batch (a package-only
-  update under the same resident does not move the pin).
+  AGENTS.md -- no decryption, keys or firmware here. Finished
+  bundles (host firmware plus the eight daily packages, DEMO never
+  included) are published by the maintainer at
+  https://z6.onfoyo.de5.net/ ; this directory is the build-it-
+  yourself path. Update the pin in the same change that cuts a
+  firmware batch (a package-only update under the same resident
+  does not move the pin).
 - `pixel-merge-pc/` is the project's own NEF pixel-shift merger
   (4/8/16/32 shots). Entry point on Windows is `run.bat` (drag a
   folder onto it, or double-click and pick a folder in the window);

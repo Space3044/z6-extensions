@@ -1,7 +1,9 @@
-# release-64bbcea1 批次说明（现行批次）
+# release-64bbcea1 批次说明（已被取代，勿刷）
 
-`release-64bbcea1`（2026-12-21，resident `0x15377ee4`）为现行
-批次。固件 `EG162080.BIN` 为 34,815,510 字节，SHA-256 为
+`release-64bbcea1`（2026-12-21，resident `0x15377ee4`）为已被取代的
+历史批次，不要刷入；现行批次为 `release-8c77cba8`，见
+[`../README.md`](../README.md)。本批当时为现行批次，固件
+`EG162080.BIN` 为 34,815,510 字节，SHA-256 为
 `64bbcea1660fcdf2aa56b03de3bbf4ba14eb15a85ca179b1d21a2dc24ac2226c`。
 本目录在仓库内只保留记录（本说明、`release-manifest.json`、
 `SHA256SUMS` 与 Noto OFL 许可证文本）；固件与功能包二进制不
@@ -65,12 +67,14 @@
   宿主之前 1,994 字节恢复为空，空洞总剩余 3,973 字节。
 - 钩子审计为 70 处钩子加 28 处数据差异，八个代码空洞；新钩子
   与空洞字节入 resident 指纹。EG 大小不变，字库尾巴不变。
-- resident `0x15377ee4`，九包（SLOW v8、SOUND v9、
-  GRID v5、JOY v3、PIXEL v54、AF v24、REMOTE v11、LAMP v1、
-  DEMO v4），必须整批同用；不同批次的包会被以 `S=05` 拒绝。其中 DEMO 仅以源码保留供开发者自行构建和研究，不进发布包或成品包，日常不要放卡；本目录校验值中的 DEMO 一行只用于核对本地开发者构建。AF 之外八包对上一发布批次只有批次盖章变化。
+- resident `0x15377ee4`，日常八包（SLOW v8、SOUND v9、
+  GRID v5、JOY v3、PIXEL v54、AF v24、REMOTE v11、LAMP v1）
+  与仅源码保留的 DEMO v4，必须整批同用；不同批次的包会被以 `S=05` 拒绝。其中 DEMO 仅以源码保留供开发者自行构建和研究，不进发布包或成品包，日常不要放卡；本目录校验值中的 DEMO 一行只用于核对本地开发者构建。AF 之外其余七个日常包与 DEMO 对上一发布批次只有批次盖章变化。
 - GRID v5 裁切标记为生成时写入（只标 NEF）；SOUND v9 含间隔
-  拍摄自动静音；PIXEL v54 为统一取消。逐包功能与限制见
-  [`../../packages/README.md`](../../packages/README.md)。
+  拍摄自动静音；PIXEL v54 为统一取消。本批组成以本说明为准
+  （AF v24、PIXEL v54 等当时版本）；现行
+  [`../../packages/README.md`](../../packages/README.md) 描述的是
+  现行批次的包版本（如 AF v25、PIXEL v57），不适用于本批。
 
 ## 开机路径与首测注意
 

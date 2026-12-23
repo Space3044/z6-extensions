@@ -32,16 +32,16 @@
 
 固件侧（[`loader/`](loader/)）在原厂主程序的代码空洞中写入加载器与宿主接口：菜单、肩屏、音频、输入、慢门档位、网格、横幅、指示灯、宽区域侦测接触点（取景灰度帧在 AF 包内，见其说明）。开机扫描存储卡 `Z6\*.PATCH`（至多 16 个），逐包校验后加载，结果写 `Z6\WL.LOG`；坏包不阻断其余包。FAT32 与 exFAT 存储卡均支持：原厂文件服务在 FAT 上只交付 8.3 短文件名（`AF.PATCH` 枚举为 `AF.PAT`），扫描同时接受短名并按枚举到的名字打开，包身份由包内 META 与校验决定、不靠文件名；`WL.LOG` 在 FAT32 上因此打印短名。加载无固定延时：每 100 毫秒轮询，界面就绪且卡就绪即加载，5 秒后只看卡。细节见 [`loader/FIRMWARE.md`](loader/FIRMWARE.md)。
 
-功能包（[`packages/`](packages/)）互相独立，只放需要的；包不在或开关关闭时为原厂行为。九个包均不含 Nikon 代码。固件与功能包必须同批次（resident 指纹绑定），混批的包会被拒绝。
+功能包（[`packages/`](packages/)）互相独立，只放需要的；包不在或开关关闭时为原厂行为。日常八包与仅源码保留的 DEMO 示范包均不含 Nikon 代码；DEMO 不进成品包、日常不要放卡。固件与功能包必须同批次（resident 指纹绑定），混批的包会被拒绝。
 
 规模：70 处钩子、28 处数据差异、8 个代码空洞，另加字库尾巴，全部登记并审计。地址为 C 3.80 硬编码带原字节断言，其他版本构建时即失败。
 
 ## 要求
 
 - Nikon Z6，固件 C 3.80；其他机型与版本不支持。
-- 存储卡 FAT32 或 exFAT（Z6 机内格式化 32 GB 及以下为 FAT32、更大容量为 exFAT）；FAT12/16 不在支持范围内。配置文件、标定表与日志本就是 8.3 短名，可在两种存储卡之间原样搬移。
+- 存储卡 FAT32 或 exFAT（Z6 机内格式化 32 GB 及以下为 FAT32、更大容量为 exFAT）；FAT12/16 不在支持范围内。限制：FAT32 短名支持已实现，但尚未在真机上验证；日常使用优先 exFAT，FAT32 卡上出现加载异常时先换 exFAT 卡复测。配置文件、标定表与日志本就是 8.3 短名，可在两种存储卡之间原样搬移。
 - 官方固件自备：Z6 C 3.80 [中文](https://downloadcenter.nikonimglib.com/zh-cn/download/fw/557.html)、[英文](https://downloadcenter.nikonimglib.com/en/download/fw/557.html)；Z30 C 1.20 [英文](https://downloadcenter.nikonimglib.com/en/download/fw/556.html)（字库 12 个字构建时现场读取）。只认 [`firmware/README.md`](firmware/README.md) 的大小和 SHA-256。
-- Python 3.12；GRID、PIXEL、AF、REMOTE 四包另需 clang、ld.lld 与 nm（逐字节一致为 23.1.8，其余五包不受影响）。
+- Python 3.12；GRID、PIXEL、AF、REMOTE 四包另需 clang、ld.lld 与 nm（逐字节一致为 23.1.8，其余四包与 DEMO 源码构建不受影响）。
 
 ## 路径一：直接使用
 
@@ -90,7 +90,7 @@ python3 build_packages.py --stock-eg /path/eg1620_038000.bi --out-dir build
 | 目录 | 内容 |
 | --- | --- |
 | [`loader/`](loader/) | 固件侧本体；逐条说明 [`FIRMWARE.md`](loader/FIRMWARE.md) |
-| [`packages/`](packages/) | 九个功能包与资源总账 [`REGISTRY.md`](packages/REGISTRY.md) |
+| [`packages/`](packages/) | 日常八个功能包、DEMO 示范源码与资源总账 [`REGISTRY.md`](packages/REGISTRY.md) |
 | [`clients/`](clients/) | REMOTE 客户端：手环 Z6CAM、电脑客户端与假相机 |
 | [`tools/`](tools/) | 固件生成器、像素变化电脑合成 |
 | [`emulator/`](emulator/) | QEMU 模拟器（上游 z6-qemu 加本项目补丁） |
@@ -99,7 +99,9 @@ python3 build_packages.py --stock-eg /path/eg1620_038000.bi --out-dir build
 | [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md) | 各功能实现原理 |
 | [`docs/API-EXAMPLES.md`](docs/API-EXAMPLES.md) | 宿主 API 示例索引 |
 
-每个目录有中文 `README.md` 与英文 `AGENTS.md`。
+主要目录有中文 `README.md` 与英文 `AGENTS.md`；例外：`docs/` 为专题文档（无 `AGENTS.md`），`tools/pixel-merge-pc/` 只有中文 `README.md`（规则见 `tools/AGENTS.md`），各批次记录目录只有中文说明。
+
+仓库根文件：`README.md` 本说明、`AGENTS.md` 面向自动化工具的英文规则、`LICENSE` MIT 许可文本、`.gitignore` 排除产物与本地材料、`.gitattributes` 统一换行（文本 LF、`.bat` CRLF）。
 
 ## 参与
 

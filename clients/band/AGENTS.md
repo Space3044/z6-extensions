@@ -5,9 +5,13 @@ Z6CAM v6, the Nikon Z6 Bluetooth client for the Xiaomi Band 8 Pro
 hard-coded; another band or firmware is a port, not a rebuild.
 Human guide: [README.md](README.md). Code wins over docs.
 
-Two packages, one module: standalone `267130078` (same-length patch
-of the stock program watchface `267130009`) and merged `267130077`
-(third-party 米环管理 v1.7 original + own entry). The native module
+One current package: the merged watchface (米环融合包) `267130077`
+(third-party 米环管理 v1.7 original + own entry). The standalone
+watchface `267130078` (same-length patch of the stock program
+watchface `267130009`) is historical only — no longer the current
+form and not maintained or recommended as such; it remains
+buildable from source via `build_z6.py --base`, loading the same
+module. The native module
 lives in memory only and loads **only on an explicit tap** — never at
 boot, display or in the background. That gate, the fuse and the
 LOCKED manual-clear state are the safety design: a single-point
@@ -47,7 +51,7 @@ in user-facing text.
 cd clients/band
 python3 build_z6.py --synthetic            # no local inputs at all
 python3 build_z6.py                        # real resources (local/ material)
-python3 build_z6.py --base /path/resource.bin
+python3 build_z6.py --base /path/resource.bin   # historical standalone only
 python3 merged-watchface/build_merged_watchface.py --orig /path/orig.bin --font /path/font.ttf
 python3 merged-watchface/build_merged_watchface.py --sim --orig ... --font ...
 python3 tests/test_host.py && python3 tests/test_power.py

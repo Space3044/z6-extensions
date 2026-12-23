@@ -49,7 +49,7 @@ from the pin (development only, and the report says so).
   refuses a product that differs from `release-8c77cba8`, and
   `--packages-dir` checks each `*.PATCH` it finds for header, body
   CRC and the built firmware's resident — any nonzero count
-  (no nine-package or 16-on-card limit here), and nothing
+  (no fixed package-count or 16-on-card limit here), and nothing
   that distinguishes package versions sharing a resident (for
   example a package-only update merged into the batch, which
   needs no pin change and is not identified by
@@ -64,13 +64,17 @@ from the pin (development only, and the report says so).
   neither the Python nor the package versions, so the pinned
   versions must be installed as documented. No unicorn, clang or
   lld for the firmware itself. Packages carry no Nikon code (all
-  nine package EDITS sections empty) and could ship prebuilt, but
-  no published release ZIP or prebuilt package download exists yet
-  and distribution is undecided -- users build them from source
+  eight daily packages' and the DEMO source sample's EDITS
+  sections empty) and ship prebuilt in the maintainer's finished
+  bundles -- users may also build them from source
   (the four C-core packages GRID/PIXEL/AF/REMOTE need clang +
   ld.lld + nm, byte-identity with clang 23.1.8 and
-  clang-version-sensitive; the other five are unaffected).
-  Never claim a release download exists.
+  clang-version-sensitive; the other four daily packages and the
+  DEMO source build are unaffected). Finished bundles (host
+  firmware plus the eight daily packages, DEMO never included)
+  are published by the maintainer at https://z6.onfoyo.de5.net/ ;
+  point users who only want to use the project there, and present
+  this tool as the build-it-yourself path.
 
 ## Rules
 

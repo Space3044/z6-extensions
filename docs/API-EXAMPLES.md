@@ -6,7 +6,7 @@
 [`../loader/FIRMWARE.md`](../loader/FIRMWARE.md) 与
 [`../loader/AGENTS.md`](../loader/AGENTS.md)；固定编号与资源归属以
 [`../packages/REGISTRY.md`](../packages/REGISTRY.md) 为唯一登记处。
-本文只作索引，不复制契约。引用以文件与符号名为准，行号为当前批次（`release-8c77cba8`）的大致位置，会随改动漂移。
+本文只作索引，不复制契约。引用以文件与符号名为准，不给行号（行号会随改动漂移）。
 
 ## 未提供全接口演示包的原因
 
@@ -41,7 +41,7 @@ DEMO 包只演示一行菜单与 HUD 横幅两个接口（横幅十档几何与
   0x1c 自 RAM 模板 `0xC18FE314` 克隆、只改名域与 -1、
   事件加回调加创建加启动、失败回滚、成功才发布、懒做
   幂等）；AF `af_ensure_worker`、REMOTE `rm_ensure_worker`
-  形态相同，SOUND `snd_ensure_worker`（`Z6SNDLD`，v7：
+  形态相同，SOUND `snd_ensure_worker`（`Z6SNDLD`，v9：
   INIT 创建任务但不发送信号，定版 value 函数发送信号，创建失败同步回退）
   形态亦相同，SOUND `iv_ensure_worker`（`Z6SNDIV`，INIT 创建，
   创建后只发送一次信号）亦相同，
@@ -76,7 +76,7 @@ DEMO 包只演示一行菜单与 HUD 横幅两个接口（横幅十档几何与
 
 在自有第八页签里加一行。清单键 `menu_host.register`；包侧
 几乎不直调，`packages/common/package_common.py` 的 `build_tail`
-（约 L291）在 INIT 骨架里统一代调，主行成功后才跑包的
+在 INIT 骨架里统一代调，主行成功后才跑包的
 enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标签
 表、值函数、动作函数、上下文。
 
@@ -95,7 +95,7 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
 
 给一行主菜单挂一页开关与选项。清单键
 `menu_host.register_sub`；标准用法是 `package_common.py` 的
-`desc_helpers` 返回的 `sub_desc`（约 L228）。
+`desc_helpers` 返回的 `sub_desc`。
 
 - 示例：`packages/slow/slow_pkg.py` 的 `_enable_asm`（组 2
   两行，可完整查看）；`packages/sound/sound_pkg.py` 的
@@ -115,7 +115,7 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
 `menu_sub_open(group, title_table)`，清单键 `menu_host.sub_open`。
 
 - 示例：唯一使用者 AF。`packages/af/af_pkg.py` 的
-  `af_act_entry`（约 L595）调用清单地址，组号由模式算出；
+  `af_act_entry` 调用清单地址，组号由模式算出；
   行表 `ALL_ROWS`（父组 4、陷阱组 5、自动组 6，后两组无
   主入口）。
 - 资源：嵌套组同样占用静态分配的子页组；新增嵌套页将占用最后一组（组 7）。
@@ -126,7 +126,7 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
 
 多值选项的列表选择：移动即预览、OK 确认、左键返回并回滚。
 清单键 `menu_host.choice_open`，5 行窗口、至多 32 项；共享
-发射器 `package_common.py` 的 `choice_desc`（约 L262）。
+发射器 `package_common.py` 的 `choice_desc`。
 
 - 示例：预听型见 `packages/sound/sound_pkg.py` 的
   `vol_action_fn` 与五个回调（`vol_count_fn`/`vol_current_fn`/
@@ -148,7 +148,7 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
 按显示语言量宽并换算后屏、取景器与 HDMI 的落点。
 
 - 示例：汇编样板 `packages/pixel/pixel_pkg.py` 的
-  `pix_hud_show` / `pix_hud_clear`（约 L6955）；C 侧见
+  `pix_hud_show` / `pix_hud_clear`；C 侧见
   `packages/af/af_auto.c.inc` 的 `au_hud` 与
   `packages/af/af_colour_distance.c.inc` 的 `afcd_publish`
   （小档字号、主动让行；`hud_state` 的唯一实际调用也在该文件）；十种几何与字号形态见 DEMO 的十档表。
@@ -242,7 +242,8 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
 - 资源：单声道单暂存，无混音；看门狗定时器 `0x0E` 与消费
   任务归宿主。新功能发声须与 SOUND 协调暂存归属。
 - 注意事项：触发与停止全异步，已排队不等于已发声；无延时、重试
-  与预备；无静音与快门类型门控（设计决定），亦无设计上的开机
+  与预备；触发代码不加静音、电子快门或机械快门门控（设计决定），
+  但机械快门时不播放自定义快门声，不得写成机械快门有声；亦无设计上的开机
   静音期——但 SOUND 在后台
   解码暂存完成前按快门，该张无声（典型几十毫秒级、大文件几百毫秒级）；
   像素变化系列期间快门声受抑制；
@@ -274,7 +275,7 @@ enable 段。描述符 32 字节：排序键、标志、`{中文, 英文}` 标�
   `joy_register_input` 与 `joy_handler`（仅主菜单与照片回放
   把摇杆翻译成方向与 OK，拍摄与 i 菜单不动）。
 - 示例（全按拦截）：`packages/pixel/pixel_pkg.py` 的
-  `pix_input_register` 与 `pix_input_handler`（约 L1256）。
+  `pix_input_register` 与 `pix_input_handler`。
   一个处理函数接六种入口形态：输入报告（全按位已掩码）、
   固件四层（src=0 全按发布器、1 配对分发、2 事件总线、
   4 拍摄请求兜底门）、包内第五条路线（src=3，

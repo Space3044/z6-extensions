@@ -95,7 +95,7 @@ python3 src/build_release.py \
   --stock-eg /path/eg1620_038000.bi \
   --z30-firmware /path/Z_30_0120.bin \
   --out-dir build
-# outputs: build/EG162080.BIN + OFL-Noto-CJK.txt
+# outputs: build/EG162080.BIN + OFL-Noto-CJK.txt (OFL only with font tail)
 #          + loader-eg.bin + loader-manifest.json + release-manifest.json
 Z6_STOCK_EG=/path/eg1620_038000.bi sh tests/run.sh  # Z6_BUILD_DIR unset = loader/build; if set, use an absolute path (run.sh cds into tests/)
 ```
@@ -116,9 +116,14 @@ Parameters and variants:
 
 - `build_release.py`: `--stock-eg`, `--z30-firmware`/`--z30-eg`,
   `--out-dir`, `--no-font` (skip font tail; Chinese shows boxes,
-  bring-up only, different resident), `--skip-loader` (reuse existing
-  `loader-eg.bin` + `loader-manifest.json` in the output dir;
-  the EG is asserted against that manifest's sha256). Its `RESIDENT_PARTS` is bound by
+  bring-up only, different resident; the OFL licence copy is written
+  only with the font tail, not under `--no-font`), `--skip-loader`
+  (reuse existing `loader-eg.bin` + `loader-manifest.json` in the
+  output dir; the EG is asserted against that manifest's sha256;
+  `--stock-eg`/`$Z6_STOCK_EG` is still required and resolved first).
+  A failed build does not delete stale outputs already in the output
+  dir -- judge success by exit code and the printed manifest, never
+  by a file merely existing. Its `RESIDENT_PARTS` is bound by
   assertion to `build_loader`'s resident CRC inputs.
 - `src/build_loader.py --stock-eg ... --out-dir ...` alone builds only
   the base EG.
@@ -140,7 +145,7 @@ Parameters and variants:
 | File | Responsibilities |
 | --- | --- |
 | `src/build_release.py` | Clean whole-batch build from source + user EG; assertion-bound to `build_loader` resident inputs. |
-| `src/build_loader.py` (5011 lines) | Loader Thumb assembly (registration skeleton, card scan up to 16 packages, four-layer validation, EDITS/INIT, `WL.LOG`), static patches (zebra 2 NOPs, focal trampoline + realtime refresh v2), host assembly into caves, resident CRC, tail CRC16, `loader-manifest.json` (**sole authority for package-side addresses**). The architecture summary is in the header docstring; read it first. |
+| `src/build_loader.py` (5181 lines) | Loader Thumb assembly (registration skeleton, card scan up to 16 packages, four-layer validation, EDITS/INIT, `WL.LOG`), static patches (zebra 2 NOPs, focal trampoline + realtime refresh v2), host assembly into caves, resident CRC, tail CRC16, `loader-manifest.json` (**sole authority for package-side addresses**). The architecture summary is in the header docstring; read it first. |
 | `src/build_font_tail.py` | Simplified font-extension tail, build + assertions, plus the project's own Noto table (867 -> 3900 code points: +3012 GB2312 level-1, +20 ASCII, +阱 U+9631; tail 1,312,668 B). Font 2 is 2048-em outlines, so one record serves the menu and all HUD size tiers. |
 | `src/menu_host.py` | Menu host (B cave): eighth tab, 10 rows, sub-pages 8 groups x 8 rows, choice list page (5-row window, up to 32 items), language rule. **Constants are baked into the assembly text** — see the NOTE at the top and edit with extreme care. |
 | `src/toplcd_host.py` | Top-LCD host: single-owner digit API, exposure-event dispatch, power latch. |
@@ -152,7 +157,7 @@ Parameters and variants:
 | `src/input_host.py` | Input host: report-publish arbitration (slot 0 = menu/playback remap, slot 1 = full-press eat), shutter/pair/event/capture four-layer full-press interception. The second handler argument is a report pointer or a small `src` integer (0/1/2/4 firmware; 3 is package-side), not uniformly NULL; the layer contracts are in its docstring -- do not simplify them away. |
 | `src/hud_host.py` | Shooting banner API (`hud_version()` 4; the manifest `hud.desc`/`contract` description still says v2 and omits the font-size bits -- the code and this file are authoritative) + EVF/HDMI display modes + per-commit re-assert (F cave 2264 B, manifest `hud.bytes`, + E fragment 1323 B + D 334 B): packages only publish, firmware measures width, stock commit path renders. |
 | `src/lamp_host.py` | Access-lamp host (G-cave tail 184 B + B-cave stub): hook on stock light-on `0x101E5352`, `lamp_set`, update-blink LR pass. No timer. |
-| `src/wide_af_host.py` | Wide-area AF (L) host v3 (H cave 1,020 B + C-cave CV/AF-task veneers): 16 photo-only sites (CV 5, AF select/job/publish 4, display 3, focus drive pdaf/desc, engine engset/engmsg), shared dispatch core + `wide_af_set`, stock replay when no package/off/bad magic/zero entry/video; logic in the AF package adapters. No timer/task/lock. |
+| `src/wide_af_host.py` | Wide-area detection (S)+(L) host v3 (H cave 1,020 B + C-cave CV/AF-task veneers): 16 photo-only sites (CV 5, AF select/job/publish 4, display 3, focus drive pdaf/desc, engine engset/engmsg), shared dispatch core + `wide_af_set`, stock replay when no package/off/bad magic/zero entry/video; logic in the AF package adapters. No timer/task/lock. |
 | `src/tab_icon_host.py` | Eighth-tab chip icon (group 9, 5 PNGs + colour bar, lookup hook). |
 | `src/diag_layout.py` | Shared RAM block / fragment address map. |
 | `src/diag_host.py` | Zero-fill of retired diagnostic fragments; keeps the address map stable. Do not delete. |
@@ -168,10 +173,12 @@ Parameters and variants:
 | `tools/build_noto_glyphs.py` | Regenerates that JSON from a user-supplied Z30 firmware + Noto Sans CJK SC Regular (fontTools); refuses to write unless a fixed set of WL-table glyphs regenerates byte-identical. `--write` / `--check`; see its docstring. Adding a character also means updating the exact counts in `build_font_tail.py`. |
 | `third_party/LICENSE-wl-z30-MIT.txt` / `OFL-Noto-CJK.txt` | Licence texts. Attribution is mandatory; see Prohibitions. |
 | `assets/chip-alpha-M32-box-64x52.png` / `chip-M32-box-64x52.svg` | Chip-icon alpha PNG (build-required) and its SVG source. No icon generator is included. |
-| `tests/run.sh` | Packs the sample fixtures, then runs the audit and the ten tests below. |
+| `tests/run.sh` | Packs the sample fixtures, then runs the hook audit and the eleven Unicorn tests below. |
 | `tests/audit_hooks.py` | Hook/data diff audit: 70 hook sites + 28 data differences vs stock. |
-| `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_wide_af_unicorn.py` (wide-L host: 16 sites stock replay, adapter registers, setter; 243 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks) / `test_scan_unicorn.py` (card-scan callback + S=02 diagnostic: FAT short and exFAT long names, collisions, AppleDouble, near suffixes, dedup, 16-cap, counters, scan error verbatim; 58 checks). |
+| `tests/test_loader_unicorn.py` / `test_slow_unicorn.py` / `test_tab_icon_unicorn.py` (35 items) / `test_focal_rt_unicorn.py` / `test_menu_groups_unicorn.py` | Unicorn tests for loader, slow host, tab icon, focal realtime, menu subpage groups (8-group registration, caps, group load) / `test_menu_subrows_unicorn.py` (7/8-row subpages end to end: finalize, entry, in-place toggles, choice round trip, no group bleed, canaries) / `test_menu_nested_unicorn.py` (nested flip, back 933/934, style-111 getter restore + HUD self-heal) / `test_lamp_unicorn.py` (access-lamp host; 25 checks) / `test_wide_af_unicorn.py` (wide-area detection host: 16 sites stock replay, adapter registers, setter; 243 checks) / `test_boot_wait_unicorn.py` (boot callback + ready check: gate closed never polls the card, load at attempt k with r7=k, attempt-51 card-only fallback, 131-attempt timeout at 130 x 100 ms, delay abort, re-entry zero calls; 59 checks) / `test_scan_unicorn.py` (card-scan callback + S=02 diagnostic: FAT short and exFAT long names, collisions, AppleDouble, near suffixes, dedup, 16-cap, counters, scan error verbatim; 58 checks). |
 | `requirements.txt` | keystone-engine 0.9.2, capstone 5.0.9, unicorn 2.1.4 (tests only). |
+| `README.md` / `FIRMWARE.md` / `AGENTS.md` | Human guide / per-item firmware and host-API documentation / this file. |
+| `.gitignore` | Local ignore rules for build output and firmware-class files (`build/`, `*.bin`, `*.bi`, `*.PATCH`, etc.); root rules also apply. |
 
 Tool entries (everything else under `src/` and `third_party/` is an
 imported module with no CLI; `build_font_tail.make_tail()` is called
@@ -228,10 +235,12 @@ verbatim when the scan failed, else
 callback entries over both passes (the marker WL.LOG included)
 and entries rejected for name shape or suffix; directories,
 duplicates and the 16-cap are enumerated only. No card: silent
-timeout, no log. Supported card filesystems are FAT32 and exFAT
+timeout, no log. Card filesystems by design are FAT32 and exFAT
 (the Z6 formats 32 GB and below as FAT32, larger as exFAT);
 FAT12/16 are not supported, the shared short-name mechanism
-notwithstanding. `WL.LOG` prints the enumerated name, so FAT32
+notwithstanding. **FAT32 has not been verified on a real FAT32
+card**: the short-name scan path is implemented and Unicorn-tested
+only, so do not state FAT32 support as camera-verified. `WL.LOG` prints the enumerated name, so FAT32
 lines carry short names whose exact spelling is the writing
 system's. The malloc-failure fallback hard-codes
 `A:\Z6\WL.PATCH` and therefore works on exFAT only; no release
@@ -298,7 +307,9 @@ without META have pkg_id=0 and do not register.
 
 Resident fingerprint: crc32(A cave [resident word zeroed] + loader hook
 + B/C/D/E/F/G caves + input hook + HUD commit/traverse hooks +
-access-lamp light-on hook; `build_release.RESIDENT_PARTS`); the font
+access-lamp light-on hook + GRID XMP crd-closing hook + H cave +
+the sixteen wide-area detection hook sites, in that order;
+`build_release.RESIDENT_PARTS`); the font
 batch adds the font-table literals + tail. Resident word at
 `0x1002F7F0`. **Any cave/hook/font byte change means the resident
 changes and all packages must be repacked or re-stamped; old packages
@@ -587,14 +598,14 @@ inference.
 - F `0x111E24B6..0x111E2DB0` HUD host
 - G `0x11210C76..0x11211570` same kind: lamp host in the tail,
   the rest zero (last word zero, pointed at)
-- H `0x111CB0D6..0x111CB9D0` same kind: wide-area AF (L) host
+- H `0x111CB0D6..0x111CB9D0` same kind: wide-area detection (S)/(L) host
   (1,020 B body at `0x111CB0E0`, 16 photo-only sites, CV/AF-task veneers in
   C) plus the 406 B card-scan fragment at `0x111CB4E0`
   (collect callback + S=02 diagnostic); last word zero, pointed at
 - Free space in the current batch (measured by placement
   intervals; counting strings, the resident word and
   runtime-written alias windows as used): A 352 B, B 238 B,
-  C 66 B (56 B wide-L CV/AF-task veneers), D 112 B, E 19 B, F 34 B,
+  C 66 B (56 B wide-area CV/AF-task veneers), D 112 B, E 19 B, F 34 B,
   G 2,114 B (grey-frame host moved to the AF package; 1,994 B
   contiguous before the lamp host, 120 B tail), H 854 B --
   3,789 B total; outside G/H all fragments, G's 1,994 B is the

@@ -1,5 +1,7 @@
 # Tests and export validation
 
+> **Snapshot note (this repository):** upstream snapshot, body unchanged. In this repository, "repository root" in this snapshot means the `emulator/` directory of this repository, not the repository top level; the GitHub workflow / CI / Actions mentioned below are upstream's; this repository has no `.github` workflow and no CI; the export/ZIP records below are for the upstream layout and do not verify this one.
+
 The public export is validated separately from the working research directory. No original firmware or generated runtime output is part of the source inventory/ZIP.
 
 ## Recorded export verification

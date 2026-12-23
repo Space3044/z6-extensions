@@ -117,6 +117,8 @@ files under `patches/`):
 | `docs/` | Upstream documentation plus the upstream README in English and Chinese |
 | `requirements.txt` / `requirements-shoulder.txt` | numpy, Pillow; optional unicorn==2.1.4 |
 | `requirements-vcard.txt` | This project's: keystone-engine (scripts/vcard_stub.py) |
+| `.gitignore` | Excludes `.build/`, `.local/`, `.venv/`, firmware/log/binary products; do not weaken |
+| `.gitattributes` | Text files normalized to LF (`* text=auto eol=lf`) |
 
 Upstream `tools/` entry points (per argparse/`--help`): CLI — `build.py [--jobs/--work-dir/--archive]`,
 `interactive.py --firmware ...`, `make_cmos.py [--image]`,
@@ -135,9 +137,16 @@ Per-file Chinese table: README.md. `docs/` is an upstream snapshot with
 paths adapted: "repository root" there means `emulator/` here, its
 build records are for the upstream layout and do not verify this
 one, and the GitHub workflow it mentions is not included. Python 3.12+ required
-(build.py archive extraction API). This project's only typographic change
-to the upstream docs snapshot is restoring two garbled navigation
-separators in `docs/debugging.md` to middle dots; no content changed.
+(build.py archive extraction API). This project's changes to the
+upstream docs snapshot are only: restoring two garbled navigation
+separators in `docs/debugging.md` to middle dots, and a "Snapshot
+note" banner at the top of each doc that disagrees with this
+repository (`build.md`, `usage.md`, `testing.md`, `firmware.md`,
+`display-counter.md`, upstream `README.md` / `README.zh-CN.md`)
+stating the differences (repository root means `emulator/`, no
+GitHub workflow/CI in this repository, exact-length rule superseded
+by the oversize-MAIN patch). Body text below each banner is the
+upstream original.
 
 Reading the upstream docs (full Chinese guide: README.md): `architecture.md`
 is the essential one (CPUs/memory windows, assisted boot, image pipeline,
@@ -148,7 +157,8 @@ evidence discipline; `display-counter.md` optional shoulder Unicorn harness,
 focus-box RAM aid, CAPTG probe (not used by this project; the only
 detailed record); `firmware.md` authoritative MAIN length/hash/load-address table
 (its upstream exact-length rule is superseded by the oversize patch;
-current length rules are in the baseline above, snapshot untouched);
+current length rules are in the baseline above, banner aside the
+snapshot body is untouched);
 `testing.md` upstream records in its own layout, not this layout's
 verification; `usage.md` guest-recreation quirks, CMOS layouts, diagnostic
 switches; upstream `README.md`/`README.zh-CN.md` mostly duplicate this
@@ -315,9 +325,14 @@ the stub report partition type 0x0c for FAT32, 7 otherwise --
 the stock mount (`0x10256b78`) chooses its parser from that byte
 (7 exFAT, 0x0b/0x0c FAT32, 1/4/6/0x0e FAT12/16), so from the
 mount on it is the stock FAT32 code enumerating 8.3 short names
-and opening them, not a model of it. Card detection, the natural
-mount trigger, timing and real cards stay outside the scope, as
-with exFAT.
+and opening them, not a model of it. Supported card filesystems are
+FAT32 and exFAT; FAT12/16 are out of scope (the partition-type byte
+above only selects the stock parser). The real-camera FAT32 chain
+(mount, scan, config create/read-back, pixel scan/mark, WAV probe)
+is not yet verified on hardware; virtual-card enumeration/opening by
+stock FAT32 code is not hardware verification. Card detection, the
+natural mount trigger, timing and real cards stay outside the
+scope, as with exFAT.
 
 ```sh
 python3 scripts/fat32.py build /tmp/card.img --dir Z6 ../packages/build/*.PATCH

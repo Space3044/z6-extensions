@@ -12,7 +12,7 @@ detail; where any doc conflicts with code, code wins.
 
 | Path | What | Read first |
 | --- | --- | --- |
-| `band/` | Z6CAM v6 for the Xiaomi Band 8 Pro (m67), firmware v1.6.113 only: shutter, background location, time with time zone; standalone and merged watchfaces loading one native module, on an explicit tap only | `band/AGENTS.md` (load gate, fuse/LOCKED, assertions, slot margin) |
+| `band/` | Z6CAM v6 for the Xiaomi Band 8 Pro (m67), firmware v1.6.113 only: shutter, background location, time with time zone; merged watchface (米环融合包) only as the current form, loading one native module on an explicit tap only; the standalone watchface is historical, still buildable from source | `band/AGENTS.md` (load gate, fuse/LOCKED, assertions, slot margin) |
 | `pc/` | Windows PC client (tkinter + bleak: scan, connect + authenticate, shutter single/burst, test location, time-sync test) and fake camera (WinRT GATT peripheral that logs and decodes what a client sends), sharing one protocol implementation | `pc/AGENTS.md` (one protocol implementation, pinned bleak, log rules) |
 
 ## Hard rules

@@ -1,7 +1,9 @@
-# release-d5c35687 批次说明（现行批次）
+# release-d5c35687 批次说明（已被取代，勿刷）
 
-`release-d5c35687`（2026-12-20，resident `0xdab468f7`）为现行
-批次。固件 `EG162080.BIN` 为 34,815,510 字节，SHA-256 为
+`release-d5c35687`（2026-12-20，resident `0xdab468f7`）为已被取代的
+历史批次，不要刷入；现行批次为 `release-8c77cba8`，见
+[`../README.md`](../README.md)。本批当时为现行批次，固件
+`EG162080.BIN` 为 34,815,510 字节，SHA-256 为
 `d5c35687063462290811b6dd11a43f1af91b0fd12f5b5192ded77bf53c2b0548`。
 本目录在仓库内只保留记录（本说明、`release-manifest.json`、
 `SHA256SUMS` 与 Noto OFL 许可证文本）；固件与功能包二进制不
@@ -40,9 +42,9 @@
   resident 指纹。固件对上一批的差异只有 resident 字、
   `grid_set` 的一个 BL、钩点 4 字节、36 字节包装与尾 CRC16，
   字库尾巴逐字节不变；EG 大小不变。
-- resident `0xdab468f7`，九包（SLOW v8、SOUND v9、
-  GRID v5、JOY v3、PIXEL v54、AF v16、REMOTE v11、LAMP v1、
-  DEMO v4），必须整批同用；不同批次的包会被以 `S=05` 拒绝。其中 DEMO 仅以源码保留供开发者自行构建和研究，不进发布包或成品包，日常不要放卡；本目录校验值中的 DEMO 一行只用于核对本地开发者构建。SLOW／JOY／AF／REMOTE／LAMP／DEMO 六包对上一批只有包头 resident 字 4 字节变化。
+- resident `0xdab468f7`，日常八包（SLOW v8、SOUND v9、
+  GRID v5、JOY v3、PIXEL v54、AF v16、REMOTE v11、LAMP v1）
+  与仅源码保留的 DEMO v4，必须整批同用；不同批次的包会被以 `S=05` 拒绝。其中 DEMO 仅以源码保留供开发者自行构建和研究，不进发布包或成品包，日常不要放卡；本目录校验值中的 DEMO 一行只用于核对本地开发者构建。SLOW／JOY／AF／REMOTE／LAMP／DEMO 六包对上一批只有包头 resident 字 4 字节变化。
 - SOUND v9 含间隔拍摄自动静音任务 `Z6SNDIV`；PIXEL v54 为
   统一取消（全按前半按完全忽略，全按及其 500 ms 无快门
   窗口之后半按／全按、进菜单或切视频取消，曝光不中途

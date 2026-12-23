@@ -19,8 +19,9 @@ beyond what package work needs.
   `0x237d3fd2`; EG 34,815,510 B, SHA-256
   `8c77cba8129a77cc5b8732466606a44aa86d9861870bf7fed783622724e0db4c`).
   Versions: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v57, AF v25,
-  REMOTE v11, LAMP v1, DEMO v4 (REMOTE v10 is superseded; do not
-  use it). `S=01` in `WL.LOG` means only that a package loaded;
+  REMOTE v11, LAMP v1 (the eight daily packages); DEMO v4 is a
+  source-only template, never in a release/finished bundle or on a
+  daily card (REMOTE v10 is superseded; do not use it). `S=01` in `WL.LOG` means only that a package loaded;
   never tick a function off from the load result alone. Boot wait:
   zero fixed delay, 100 ms polling up to 131 attempts, the
   first 50 checking the UI gate plus card, from attempt 51 (5.0 s)
@@ -50,7 +51,7 @@ beyond what package work needs.
   blobs; byte-identity of all four was verified
   with Ubuntu clang / LLD **23.1.8**. A different clang may legitimately
   produce equivalent but byte-different C blobs; only those four SHAs
-  change, the other five packages are unaffected by compiler version. Do not treat such a SHA change under a different clang as a
+  change, the other four daily packages and DEMO are unaffected by compiler version. Do not treat such a SHA change under a different clang as a
   code regression without checking the compiler version first, and do
   not claim byte-identity for a C-core package built with an unrecorded
   clang.
@@ -91,10 +92,13 @@ Z6_STOCK_EG=/path/eg1620_038000.bi sh tests/run.sh  # Z6_BUILD_DIR unset = ../lo
 ```
 
 Parameters (as defined in `common/cli.py`; the nine
-`<kind>/build.py` entries accept the same options minus the positional):
+`<kind>/build.py` entries -- eight daily packages plus DEMO -- accept
+the same options minus the positional):
 
 - Positional `PACKAGE ...`: subset of `slow sound grid joy pixel af remote
-  lamp demo` (lowercase, exactly `cli.KINDS`); default all nine. Unknown names are an
+  lamp demo` (lowercase, exactly `cli.KINDS`); default all nine build
+  targets (eight daily + DEMO template; DEMO output is not a release
+  package). Unknown names are an
   argparse error.
 - `--stock-eg PATH`: stock Z6 C 3.80 EG, or `$Z6_STOCK_EG`. In package
   builds it is used for the build-time glyph checks (font coverage
@@ -141,9 +145,10 @@ size, tail size, and SHA-256.
 
 | File | Responsibilities |
 | --- | --- |
-| `build_packages.py` | Whole-set entry: all nine packages or a named subset. Thin wrapper over `common/cli.py`. |
+| `build_packages.py` | Whole-set entry: all nine build targets (eight daily packages + DEMO template) or a named subset. Thin wrapper over `common/cli.py`. |
+| `README.md` / `AGENTS.md` | Human guide (eight daily packages + DEMO template) / this file. |
 | `REGISTRY.md` | Sole fixed-number ledger (stock timer slots 9/9, input slots 2/2, submenu groups with only 7 free, order_keys, task names, pkg_ids); check it before claiming any number, update it in the same change. |
-| `common/cli.py` | Shared argument/path/resident resolution (above); loads `packages/<kind>/<kind>_pkg.py` by path so the nine directories need no package boilerplate and cannot shadow each other. |
+| `common/cli.py` | Shared argument/path/resident resolution (above); loads `packages/<kind>/<kind>_pkg.py` by path so the nine directories (eight daily + DEMO) need no package boilerplate and cannot shadow each other. |
 | `common/package_common.py` | Shared build machinery: stock file-service addresses; `{zh,en}` label tables and build-time glyph checks against the user EG's font coverage (extended Simplified font); HUD text width checks; `sub_desc`/`choice_desc` descriptor emitters; the common INIT skeleton (register main row, then run the package's enable code); Keystone assembly + Capstone check + relocation discovery and assertions (exact label-table counts, `adr.w` range guard, short-branch check); `pack()` package format (META reuses loader's `meta_section`; EDITS always empty — hooks live in the firmware hosts). |
 | `common/key_sim.c.inc` | Shared simulated-key layer (AF auto capture + REMOTE, compiled into each): half/full-press edge injection into the stock switch edge handler, ownership/release discipline, physical-key takeover, bounded waits. |
 | `requirements.txt` | `-r ../loader/requirements.txt`; comments record the clang/ld.lld/nm/cc and numpy/scipy externals. |
@@ -151,6 +156,7 @@ size, tail size, and SHA-256.
 | `sound/sound_pkg.py` (2077 lines) / `sound/build.py` | SOUND v9: WAV probing, background decode task `Z6SNDLD`, in-camera decode/resample, choice pages, `SOUND.CFG`, interval-timer mute task `Z6SNDIV` (500 ms on / 1 s off, read-only stock state, no card file). No embedded audio. |
 | `sound/ATTRIBUTION.md` | Four development recordings: sources, authors, licences (slot 3 CC BY-NC 4.0). |
 | `sound/make_shutter_wavs.py` | Optional: rebuild the four card WAVs from user-supplied original downloads (numpy + scipy). |
+| `sound/.gitignore` | Ignores local `sound/local/` recordings; no audio is tracked, card WAVs are user-supplied. |
 | `grid/grid_pkg.py` (1191 lines) / `grid/build.py` | GRID v5: merged 画幅与辅助线 page (group 1, six rows), all guide/frame/mask handler logic registered via the firmware grid host, crop-mark menu row + generation-time XMP handler wrapper, C blob build; `GRID.CFG`. Needs clang + ld.lld + nm. |
 | `grid/crop_core.c` (155 lines) / `grid/crop_core.h` (91 lines) | Freestanding C crop-mark core: generation-time guards + 372-byte Adobe `crs:` crop through the stock bounded append, coordinates from the capture record's CropArea rectangle; no file I/O, no task, no card log. Shared by camera blob and host test. |
 | `joy/joy_pkg.py` (293 lines) / `joy/build.py` | JOY v3: input slot 0 remap (menu/playback only); `JOY.CFG`. |
@@ -166,8 +172,8 @@ size, tail size, and SHA-256.
 | `remote/remote_pkg.py` (762 lines) / `remote/build.py` | REMOTE v11 glue: menu switch, `REMOTE.CFG` (only file IO; no card log), timer 0x26 poll, stock CURRENT_TIME callback wrapper + code-frame queue, build-time stock-EG Bluetooth evidence assertions, C blob build. |
 | `remote/remote_features.c` | REMOTE C core: stock-state-machine wireless bring-up, daily advertising, wake restore/bounded recovery, shot queue + simulated keys. |
 | `lamp/lamp_pkg.py` / `lamp/build.py` | LAMP v1: access-lamp switch, `LAMP.CFG`, firmware `lamp_set`; no timer/group/input slot. |
-| `demo/demo_pkg.py` (178 lines) / `demo/build.py` | DEMO v4: developer template + HUD demo (`hud_version()` is now 4); the tier table is the package-side sample code. |
-| `tests/run.sh` | Builds test copies of all nine at the loader build's **base** resident plus badcrc fixtures, then runs thirteen Unicorn tests + seven C host tests. PIXEL Unicorn dominates. |
+| `demo/demo_pkg.py` (178 lines) / `demo/build.py` | DEMO v4, source-only: developer template + HUD demo (`hud_version()` is now 4); the tier table is the package-side sample code. Never in a release bundle or on a daily card. |
+| `tests/run.sh` | Builds test copies of all nine build targets (eight daily + DEMO) at the loader build's **base** resident plus badcrc fixtures, then runs thirteen Unicorn tests + seven C host tests. PIXEL Unicorn dominates. |
 | `tests/test_paths.py` | Shared test-path helper (not a test, not run by `run.sh`): `$Z6_BUILD_DIR`, `$Z6_PACKAGE_TEST_DIR`, `$Z6_STOCK_EG`. |
 | `tests/test_grid_unicorn.py` / `test_grid_xmp_unicorn.py` (real stock crd writer + append: stock byte-identical refusals, stock+372B crs, rectangles x ratios, INIT registration) / `test_sound_unicorn.py` (1551 checks at v9) / `test_sound_interval_unicorn.py` (88 checks: interval normalisation, mute/restore, claim rules, 500 ms/1 s cadence, no card file) / `test_toplcd_unicorn.py` (998 checks) | Per-package Unicorn tests. |
 | `tests/test_multi_unicorn.py` | Whole-round load/menu/JOY/PIXEL full-press interception/HUD dispatch/bad-package rejection. |
@@ -176,7 +182,8 @@ size, tail size, and SHA-256.
 | `tests/test_af_unicorn.py` / `test_af_menu_integration.py` | Actual AF package (nested pages, choice lists, trap/auto chains) and true menu-host integration (AF+SOUND, seven packs, zh/en). `AF_MANIFEST`/`AF_PATCH`/`AF_RESIDENT` override the test-copy defaults. |
 | `tests/test_lamp_unicorn.py` | Actual LAMP package: default ON, toggle/config/host word, persisted OFF at INIT, corrupt->ON, language, current menu layout, full set, zero resources, duplicate S=10. |
 | `tests/test_remote_unicorn.py` | REMOTE scenarios (47 sims at v11): code frames, bring-up, daily switch, wake restore, queue/fixed hold, no-log/CFG-only IO, old log untouched, lost-signal persistent wake. |
-| `tests/test_af_host.c` / `test_auto_host.c` / `test_motion_host.c` / `test_fake_lv.h` / `test_key_sim_host.c` | C host tests: AF arbitration, trap/auto semantics, motion difference (synthetic; optional grey-frame directory argument), fake in-package lv, shared key simulation. |
+| `tests/test_wide_unicorn.py` | Wide-area detection (S)/(L) sixteen adapters: animal/CV/detection-window/state-machine/select/job/publish/display/outline, focus-drive gates and engine mode word (S and L written/restored separately), package/live area mismatch and out-of-box stock fallback. |
+| `tests/test_af_host.c` / `test_auto_host.c` / `test_motion_host.c` / `test_wide_host.c` / `test_fake_lv.h` / `test_key_sim_host.c` | C host tests: AF arbitration, trap/auto semantics, motion difference (synthetic; optional grey-frame directory argument), wide-area adapter logic and area-box filtering, fake in-package lv, shared key simulation. |
 | `tests/test_cal_host.c` | Calibration C core host test on synthetic NEFs (`cc -Wall -O1 -I../pixel ... cal_core.c -lm`). |
 | `tests/test_grid_crop_host.c` | Crop-mark C core host test: coordinates, 372-byte XMP text, every fail-closed guard, format-call emit byte-identical to the text reference. |
 | `tests/z6_nef_fixture.py` | Actual Z6 NEF layout fixture, built from a recorded NEF layout; sentinel pattern, not a real photo. |
@@ -190,7 +197,13 @@ version, pkg_id, order_key, label, magic), `LABELS`, `STATE_SIZE`,
 
 ## Package contracts
 
-Common: card path `Z6\*.PATCH`, up to 16, independent packages (present =
+Common: card path `Z6\*.PATCH` (on FAT32 the stock file service
+enumerates 8.3 short names, e.g. `AF.PAT`, and the loader accepts
+`.PATCH` and `.PAT` alike, opening the enumerated name; identity is
+META + validation, never the filename, and `WL.LOG` prints the short
+name -- do not rename files to `.PAT` by hand. FAT32 is by design in
+scope but **not yet verified on a real FAT32 card**; never state it
+as camera-verified), up to 16, independent packages (present =
 feature present, absent = stock behaviour, no menu row). Menu is the eighth
 tab, max 10 rows. Language is a firmware-host rule: Simplified Chinese uses
 own text + font 2; Traditional and everything else English + font 19; value
@@ -204,8 +217,10 @@ enforced by the resident stamp.
 Menu order (one row per package, by purpose): PIXEL 150, AF 350, REMOTE 360, SLOW 380
 (长曝光 parent, blank value, group 2), GRID 390 (画幅与辅助线,
 priority value ratio/pattern/OFF, group 1 six rows), SOUND 400,
-JOY 500, LAMP 550, DEMO 600 last.  8 daily rows, 9 with DEMO,
-cap 10; row counts per submenu group 0..7 [3,6,2,5,6,3,8,0], group 7 free.  Value column
+JOY 500, LAMP 550 (last daily row), DEMO 600 after the daily set
+(source-only template), LVPRB probe 800 after DEMO.  8 daily rows,
+9 with DEMO, cap 10; row counts per submenu group 0..7
+[3,6,2,5,7,3,8,0] (group 4 = AF parent, seven rows), group 7 free.  Value column
 80 px centred, max 4 halfwidth chars: short forms only
 (21:9/2.6/4:3/2.35, .618), full names in choice lists, no +/>
 markers.  SLOW parent value_fn MUST keep ensure_registered
@@ -681,7 +696,8 @@ Z6_STOCK_EG=/path/eg1620_038000.bi sh tests/run.sh  # Z6_BUILD_DIR unset = ../lo
 - `run.sh` needs `$Z6_STOCK_EG` and a loader build dir (`$Z6_BUILD_DIR`,
   default `../../loader/build` relative to `tests/`) containing
   `loader-eg.bin` + `loader-manifest.json`. It reads the base `resident_id`
-  from that manifest and builds test copies of all nine with `--resident`
+  from that manifest and builds test copies of all nine build targets
+  (eight daily + DEMO) with `--resident`
   pinned to it plus `--badcrc`, into `$Z6_PACKAGE_TEST_DIR` (default
   `$Z6_BUILD_DIR/packages-test`) — the tests run the `loader-eg.bin` without the font tail,
   not the release EG with the appended font, so test copies are **not** the release
@@ -709,7 +725,7 @@ Z6_STOCK_EG=/path/eg1620_038000.bi sh tests/run.sh  # Z6_BUILD_DIR unset = ../lo
 
 - Firmware first, per [../loader/AGENTS.md](../loader/AGENTS.md): stock
   recovery path ready, flash, boot without a card, confirm no Err.
-- Then `Z6\*.PATCH`, current batch only, only the packages needed (DEMO is source-only, excluded from release/finished bundles, and not for daily shooting); old-batch packages removed; photos untouched.
+- Then `Z6\*.PATCH`, current batch only, only the packages needed (DEMO is source-only, excluded from release/finished bundles, and not for daily shooting); old-batch packages removed; photos untouched. On FAT32 the files enumerate as `*.PAT` short names and the loader accepts both suffixes (no manual rename); FAT32 is not yet verified on a real FAT32 card.
   Shutter WAVs at card root `SHUTTER\1.WAV`..`5.WAV`. Check `Z6\WL.LOG`:
   first line `LOADER S=NN` is the boot poll attempt count in hex (zero
   fixed delay, 100 ms, up to 131; first 50 UI gate plus card, from

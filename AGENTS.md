@@ -29,11 +29,11 @@ rescue package and none may be presented as a safety net.
 | Path | What | Read first |
 | --- | --- | --- |
 | `loader/` | Firmware side: loader, all host APIs, static changes, package format, font tail, hook audit | `loader/AGENTS.md`, `loader/FIRMWARE.md` (every static change/API, resource ledger, new-package entry) |
-| `packages/` | Nine packages: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v57, AF v25, REMOTE v11, LAMP v1, DEMO v4; shared build machinery, tests | `packages/AGENTS.md`, `packages/REGISTRY.md` (sole fixed-number ledger), `packages/README.md` (per-package use and limits) |
-| `clients/` | REMOTE Bluetooth clients: `band/` Z6CAM v6 for the Xiaomi Band 8 Pro (m67, firmware v1.6.113 only; shutter, background location, time with time zone; standalone + merged watchfaces, explicit-tap load only) and `pc/` Windows PC client + fake camera sharing one protocol implementation. Authentication material and all other local inputs stay out | `clients/AGENTS.md`, then the directory's own |
+| `packages/` | Eight daily card packages: SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v57, AF v25, REMOTE v11, LAMP v1; plus DEMO v4, source-only developer sample, never on the card in daily use and not in any finished bundle; shared build machinery, tests | `packages/AGENTS.md`, `packages/REGISTRY.md` (sole fixed-number ledger), `packages/README.md` (per-package use and limits) |
+| `clients/` | REMOTE Bluetooth clients: `band/` Z6CAM v6 for the Xiaomi Band 8 Pro (m67, firmware v1.6.113 only; shutter, background location, time with time zone; merged watchface only, explicit-tap load only) and `pc/` Windows PC client + fake camera sharing one protocol implementation. Authentication material and all other local inputs stay out | `clients/AGENTS.md`, then the directory's own |
 | `tools/host-builder/` | Direct-use entry: verifies user stock files by size and SHA-256, builds `EG162080.BIN`, and by default writes it only if it matches the pinned batch byte-for-byte (`--allow-unpinned`/`--no-font` are the development/bring-up exceptions) | its `AGENTS.md` (BATCH pin rules) |
 | `tools/pixel-merge-pc/` | PC pixel-shift merger (4/8/16/32; 8 is the Nikon 4 cells twice, legacy diagonal groups still read) | `tools/AGENTS.md` |
-| `emulator/` | QEMU: upstream WonderLantern z6-qemu (GPL-2.0-or-later) + own virtual-card, oversize-MAIN and region/language patches (that order). Builds in this layout; the default web check is strict stock, `--allow-modified-firmware` widens to 33,502,842..66,977,792, upgrade packages are unusable, and the default language is English (`--language zh-CN` for Simplified Chinese). `scripts/exfat.py` builds subdirectory cards and extracts guest files (`build --dir Z6`/`list`/`extract`, any depth). Details in `emulator/README.md` | `emulator/AGENTS.md` |
+| `emulator/` | QEMU: upstream WonderLantern z6-qemu (GPL-2.0-or-later) + own virtual-card, oversize-MAIN and region/language patches (that order). Builds in this layout; the default web check is strict stock, `--allow-modified-firmware` widens to 33,502,842..66,977,792, upgrade packages are unusable, and the default language is English (`--language zh-CN` for Simplified Chinese). `scripts/exfat.py` and `scripts/fat32.py` build subdirectory cards (exFAT and FAT32 images respectively) and extract guest files (`build --dir Z6`/`list`/`extract`, any depth). Details in `emulator/README.md` | `emulator/AGENTS.md` |
 | `firmware/` | Docs only: user-supplied inputs, official links, hashes, thresholds | `firmware/AGENTS.md`, `firmware/README.md` |
 | `releases/` | Batch records, `SHA256SUMS`, manifests, flashing/test procedure. No binaries tracked | `releases/README.md`, `releases/AGENTS.md` |
 | `docs/API-EXAMPLES.md` | Host API example index (Chinese): per interface, the live package code to copy, resources, pitfalls | that file, before writing a new package |
@@ -70,9 +70,10 @@ the user's Z30 C 1.20 firmware.
 
 Python 3.12 (verified 3.12.3); the package C host tests also need a host `cc`, and the four C-core packages GRID/PIXEL/AF/REMOTE also
 need clang + ld.lld + nm (byte-identity verified with 23.1.8;
-another clang may legitimately change only those four SHAs, the
-other five packages are unaffected). Order is fixed — packages read the
-loader manifest and resident:
+another clang may legitimately change only those four SHAs; the
+other four daily packages and the DEMO source build are
+unaffected). Order is fixed — packages read the loader manifest
+and resident:
 
 ```sh
 cd loader && pip install -r requirements.txt
@@ -130,9 +131,9 @@ never absorbed by editing checksums. Build outputs go to ignored
   declared there and in `loader/FIRMWARE.md` in the same change; an
   audit identity mismatch is an undeclared change — investigate, do not
   just register it.
-- **Package EDITS stay empty.** Hooks live in firmware hosts; all nine
-  packages carry no static firmware edits and no Nikon code. A feature
-  needing a new hook is a firmware-host change plus a batch, not a
+- **Package EDITS stay empty.** Hooks live in firmware hosts; the eight
+  daily packages and the DEMO source sample carry no static firmware
+  edits and no Nikon code. A feature needing a new hook is a firmware-host change plus a batch, not a
   package edit. Packages are independent, unbundled, max 16 on card;
   absent or switched off = stock behaviour for that feature (the
   firmware's no-switch static patches -- photo zebra, focal-length
@@ -210,9 +211,11 @@ never absorbed by editing checksums. Build outputs go to ignored
   personal paths, and quote only the necessary log lines. `.gitignore` files
   (root, `firmware/`, `releases/`, `loader/`, `emulator/`, `clients/band/`,
   `clients/pc/`) encode this; do not
-  weaken them to add a file. Nine packages are own code and could be
-  release assets in the future, but that is a maintainer decision,
-  not a commit.
+  weaken them to add a file. The eight daily packages are own code
+  and are published by the maintainer as finished bundles at
+  https://z6.onfoyo.de5.net/ (host firmware plus the eight daily
+  packages; DEMO is never included) — that publication is not a
+  commit of binaries to this repository.
 - **MIT** for this project's own code and documentation
   (Copyright (c) 2026 Space3044; root `LICENSE` stays the clean standard
   MIT text, scope and exceptions live in README's licence section). The
@@ -266,9 +269,11 @@ never absorbed by editing checksums. Build outputs go to ignored
   When a batch or conclusion is superseded, its
   record moves to the archive and the current doc is rewritten to
   the new state, leaving no pointer behind.
-- The tree is not yet git-initialised and has not been pushed. Do
-  not git-init, push, create remotes, publish releases or upload
-  firmware without maintainer approval.
+- This repository is public (github.com/Space3044/z6-extensions);
+  issue reports and pull requests are welcome. That fact does not
+  authorise an agent to push, merge, publish releases or upload
+  firmware on its own: those actions still need maintainer
+  approval for the specific change.
 
 ## Change flow and verification gates
 

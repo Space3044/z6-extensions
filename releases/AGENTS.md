@@ -4,11 +4,13 @@ The record of batches, not the binaries. Modified firmware
 (EG162080.BIN) and *.PATCH packages are excluded by .gitignore and
 rebuilt locally from source plus user-supplied firmware
 (../firmware/README.md); loader-manifest.json is excluded because
-the builder embeds an absolute local path in it. The repository is not
-git-initialised; .gitignore here states what a future commit must
-exclude, and nothing is committed, pushed or published without
-maintainer approval. Kept here as record: README.md (current
-batch, flashing, risk), this file, .gitignore, release-f2108f45/ (public baseline), release-d5c35687/,
+the builder embeds an absolute local path in it. The repository is
+public and pull requests are welcome; .gitignore here states what a
+commit must exclude, and an agent still does not commit, push or
+publish anything without maintainer approval for the specific
+change. Kept here as record: README.md (current batch, flashing,
+risk), this file, .gitignore, release-f2108f45/ (public
+baseline), release-d5c35687/,
 release-64bbcea1/ and release-8c77cba8/
 (current, each with its own README.md; binaries and
 loader-manifest.json may exist locally and stay excluded), and
@@ -26,8 +28,9 @@ up to 131 checks, first 50 requiring the stock UI gate
 (0xC181F930) plus card ready, from check 51 (nominal 5.0 s) card
 only, to a nominal 13.0 s; WL.LOG first line `LOADER S=NN` is the
 check count in hex, nominal wait (N-1) x 100 ms from the callback.
-Hooks: 70 + 28 data differences. Packages: SLOW v8, SOUND v9,
-GRID v5, JOY v3, PIXEL v57, AF v25, REMOTE v11, LAMP v1, DEMO v4.
+Hooks: 70 + 28 data differences. Daily card packages (eight):
+SLOW v8, SOUND v9, GRID v5, JOY v3, PIXEL v57, AF v25, REMOTE v11,
+LAMP v1. DEMO v4 is additionally kept as source only.
 DEMO is source-only developer material: never include it in a
 release or finished-user bundle, and do not instruct daily users
 to put it on the card; its batch checksum is only for verifying a
@@ -64,8 +67,11 @@ short names on FAT32, and the S=02 line carries the stock
 scan error verbatim or the enumerated/reject counts.
 Supported card filesystems are FAT32 and exFAT (the Z6 formats
 32 GB and below as FAT32, larger as exFAT); FAT12/16 are not
-supported. Configs, the calibration table and the log are 8.3
-already and move between cards unchanged; shutter WAVs must be
+supported. Functional limit: the FAT32 short-name path is
+implemented but has not been verified on a real camera; exFAT is
+the path in daily use, and a loading failure on a FAT32 card is
+rechecked on exFAT first. Configs, the calibration table and
+the log are 8.3 already and move between cards unchanged; shutter WAVs must be
 exactly SHUTTER\1..5.WAV on either filesystem; the hard-coded
 WL.PATCH malloc-failure fallback is exFAT-only and no release
 contains that file. AF v25 carries wide-area detection for wide
@@ -94,17 +100,24 @@ wait; loading is not function acceptance, and first use tests one
 package at a time. Never present loading, simulator output or an
 unobserved path as function verification.
 
-Defective and intermediate batches are never flashed: 545b3044
-freezes when extended exposure is switched on; f152286a and the
-same-firmware lamp intermediate package combination (no record
-directory of its own) are intermediate and are not used either.
+Defective, abandoned and intermediate batches are never flashed:
+545b3044 freezes when extended exposure is switched on; 80f670c0
+(abandoned HUD attempt) and 1be67889 (abandoned card-free DCIM
+scheme, never flashed) are abandoned; f152286a, b6646ea0,
+5d6a6835 and 9a47092c are intermediate test batches that were
+never published as releases, as is the same-firmware lamp
+intermediate package combination (no record directory of its
+own). Superseded published batches (64a6374b, f2108f45,
+d5c35687, 64bbcea1) are records only and are not flashed either;
+only the current batch is flashed.
 Never mix batches: firmware and packages are one set; on failure
 remove the tested package and restart, then boot cardless, then
 flash stock Z_6_0380.bin. Before flashing the current batch over 545b3044,
 delete Z6\SLOW.CFG from the card.
 
-The current SHA256SUMS has 14 lines (firmware, nine packages,
-OFL text, loader-manifest.json, release-manifest.json, README.md).
+The current SHA256SUMS has 14 lines (firmware, the eight daily
+packages, the DEMO source-build checksum, OFL text,
+loader-manifest.json, release-manifest.json, README.md).
 The loader-manifest.json line records the original build only --
 it contains a local path and will not hash-match elsewhere -- and
 the README.md line is a record file, not a build product. Every
@@ -134,8 +147,8 @@ Rules:
   regenerate SHA256SUMS to match an unexplained build.
 - Same batch only: firmware and packages share the resident
   fingerprint (S=05 is the loader rejecting a mismatch). Never
-  re-stamp old builds; 545b3044 is known-defective and f152286a
-  intermediate -- neither is ever flashed.
+  re-stamp old builds; the defective, abandoned, intermediate and
+  superseded batches listed above are never flashed.
 - Risk statements must state the risk plainly: not Nikon-certified, flashing can
   brick the camera, no zero-risk claims, simulator/Unicorn is not
   camera verification. The only recovery is flashing stock

@@ -117,10 +117,21 @@ cd ../packages && pip install -r requirements.txt
 python3 build_packages.py --stock-eg ../firmware/eg1620_038000.bi --out-dir build
 ```
 
+`build_release.py` 的 `--skip-loader` 只跳过 loader 本体的重建、
+复用输出目录已有的 `loader-eg.bin` 与清单，**不免除原厂 EG**：
+`--stock-eg`（或环境变量 `Z6_STOCK_EG`）仍必填，缺了直接报错
+退出。产物中的 `OFL-Noto-CJK.txt` 也不是无条件产物：只有带
+字库尾巴的构建（未加 `--no-font`）才把许可证复制到输出目录，
+`--no-font` 构建不写它（目录里若有旧的一份，是上次构建留下的，
+见下「构建失败不删旧文件」）。
+
 功能包构建读取上一步生成的 `loader/build/loader-manifest.json`
 与 `release-manifest.json`（宿主地址与 resident 指纹以清单
-为准）；GRID、PIXEL、AF、REMOTE 四包另需 `clang`、`ld.lld`
-与 `nm`（逐字节一致为 clang 23.1.8，其余五包不受影响）。参数细节
+为准；发行清单缺失时包构建静默回退基础 resident、产物在发行
+固件上得 `S=05`，须核对构建打印的 resident 来源行）；GRID、
+PIXEL、AF、REMOTE 四包另需 `clang`、`ld.lld`
+与 `nm`（逐字节一致为 clang 23.1.8，其余四个日常包与 DEMO
+模板不受影响）。参数细节
 见 [`../loader/README.md`](../loader/README.md) 与
 [`../packages/README.md`](../packages/README.md)。地址全部
 硬编码且带原字节断言，只适用于 C 3.80；其他版本会在断言处
@@ -138,8 +149,13 @@ python3 build_packages.py --stock-eg ../firmware/eg1620_038000.bi --out-dir buil
 - 未给 Z30 固件且未加 `--no-font`：`stock Z30 C 1.20 EG
   required for the font tail: pass --z30-firmware PATH or set
   Z30_STOCK_EG (or --no-font)`。注意此检查在 loader 构建
-  完成之后才发生，输出目录中会留有中间产物，但没有
-  `EG162080.BIN`。
+  完成之后才发生，输出目录中会留有中间产物；本次构建不写出
+  新的 `EG162080.BIN`，但**构建失败不会删除输出目录中已有的
+  旧文件**——若目录里原先有旧批次的 `EG162080.BIN`（或旧的
+  清单与许可证），它会原样留着，看起来像构建成功。判断构建
+  是否成功须看退出码与本次打印的清单，不得只看文件是否存在；
+  换批次构建前应先清空输出目录或核对文件时间与校验值。此
+  「失败不删旧文件」对其他构建失败（断言、校验不符）同样成立。
 - Z30 文件不符（大小或 SHA-256 不对）：`ValueError: Original
   Z_30_0120.bin SHA-256 mismatch; only stock Z30 C 1.20 is
   supported`，在解开容器之前即拒绝。

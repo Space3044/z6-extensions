@@ -2,6 +2,8 @@
 
 [Home](../README.md) · [Build](build.md) · [Usage](usage.md)
 
+> **Snapshot note (this repository):** upstream snapshot, body unchanged. the exact-length rule for MAIN below is superseded in this repository by the oversize-MAIN patch (`../patches/z6-qemu-oversize-main.patch`): a modified or oversize MAIN is accepted with `--allow-modified-firmware`, and the current length rules are in `../README.md` ("固件" section); the table below describes the official payload.
+
 ## Accepted official input
 
 The interactive controller checks the extracted MAIN payload before starting the guest.

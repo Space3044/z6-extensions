@@ -2,6 +2,8 @@
 
 [Home](../README.md) · [Firmware input](firmware.md) · [Usage](usage.md)
 
+> **Snapshot note (this repository):** upstream snapshot, body unchanged. In this repository, "repository root" in this snapshot means the `emulator/` directory of this repository, not the repository top level.
+
 ## Environment
 
 The builder runs on Linux. On Windows, run it inside an explicitly selected WSL distribution. Python 3.12 or newer is required by the archive extraction API used here.

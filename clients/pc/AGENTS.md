@@ -21,6 +21,7 @@ code, code wins; fix the doc.
 | `fake-camera/run.bat` | Launcher; first run installs `../requirements.txt` |
 | `local/` | Local-only inputs, ignored in full (create it if absent) |
 | `requirements.txt` | `bleak==3.1.0` — the client is written against that API; on Windows it also brings the winrt packages |
+| `.gitignore` | Excludes `local/` (authentication material, device id), `*.bin`, logs, ZIPs and caches; do not weaken |
 
 ## Hard rules
 
@@ -79,8 +80,9 @@ python3 -m py_compile nikon_proto.py test_proto.py \
     fake-camera/fake_proto.py fake-camera/test_fake.py
 ```
 
-On Windows: `bluetooth-remote\run.bat` and `fake-camera\run.bat`
-(arguments pass through, e.g. `run.bat --serial 12345678`).
+On Windows: `bluetooth-remote\run.bat` (no arguments; it does not
+pass any through) and `fake-camera\run.bat` (arguments pass through
+to `fake_z6.py`, e.g. `run.bat --serial 12345678`).
 
 ## Pitfalls
 

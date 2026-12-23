@@ -2,6 +2,8 @@
 
 [中文](README.zh-CN.md) · [Build](build.md) · [Firmware](firmware.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Debugging](debugging.md) · [Testing](testing.md)
 
+> **Snapshot note (this repository):** upstream snapshot, body unchanged. In this repository, "repository root" means the `emulator/` directory, not the repository top level; the exact-length requirement for MAIN below is superseded by the oversize-MAIN patch (`../patches/z6-qemu-oversize-main.patch`) — a modified or oversize MAIN is accepted with `--allow-modified-firmware`, current rules in `../README.md` ("固件" section).
+
 Experimental Nikon Z6 C 3.80 machine for QEMU 10.2.4, with a local browser controller, firmware-rendered menus, synthetic RAW → functional ISP → LCD, native grid scanout and main/sub command-dial inputs.
 
 **Bring your own firmware.** This source package contains no Nikon firmware, decrypted payload, camera dump, key, calibration, extracted fonts/icons or firmware-rendered screenshots. The tools do not download firmware.

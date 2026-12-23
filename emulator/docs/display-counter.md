@@ -2,6 +2,8 @@
 
 [Home](../README.md) · [Usage](usage.md) · [Testing](testing.md)
 
+> **Snapshot note (this repository):** upstream snapshot, body unchanged. In this repository, the GitHub workflow / CI / Actions mentioned below are upstream's; this repository has no `.github` workflow and no CI.
+
 ## Optional shoulder display
 
 The main CPU's channel 8, tag 4 SPI snapshot is observed by the QEMU model. The controller passes its 112-byte payload to a bounded Unicorn harness which executes the original companion MCU receive, publication and compositor functions. The resulting 128 × 96, one-bit framebuffer is converted to PNG; host fonts or number formatting are not used.

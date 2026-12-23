@@ -19,15 +19,15 @@
 
 | 槽 | 归属 | 用途 | survive | 登记处 |
 | --- | --- | --- | --- | --- |
-| `0x0C` | 固件（loader） | 焦距刷新，75 ms / 500 ms，准常驻 | — | `EXT/loader/src/build_loader.py:287` |
-| `0x0D` | SLOW | 肩屏倒计时 | — | `EXT/packages/slow/slow_pkg.py:67` |
-| `0x0E` | sound 宿主 | 播放看门狗 | — | `EXT/loader/src/sound_host.py:281` |
-| `0x0F` | slow-tier 宿主 | 瞬态 | — | `EXT/loader/src/slow_tier_host.py:380` |
-| `0x16` | PIXEL | 上膛轮询，25 ms | 是 | `EXT/packages/pixel/pixel_pkg.py:200` |
-| `0x1A` | HUD 宿主 | 横幅超时 | 是 | `EXT/loader/src/hud_host.py:570` |
+| `0x0C` | 固件（loader） | 焦距刷新，75 ms / 500 ms，准常驻 | — | `EXT/loader/src/build_loader.py`（`FOCAL_RT_TIMER_ID`） |
+| `0x0D` | SLOW | 肩屏倒计时 | — | `EXT/packages/slow/slow_pkg.py`（`TIMER_ID`） |
+| `0x0E` | sound 宿主 | 播放看门狗 | — | `EXT/loader/src/sound_host.py`（`TIMER_ID`） |
+| `0x0F` | slow-tier 宿主 | 瞬态 | — | `EXT/loader/src/slow_tier_host.py`（`OFF_TIMER_ID`） |
+| `0x16` | PIXEL | 上膛轮询，25 ms | 是 | `EXT/packages/pixel/pixel_pkg.py`（`PIXEL_TIMER_ID`） |
+| `0x1A` | HUD 宿主 | 横幅超时 | 是 | `EXT/loader/src/hud_host.py`（`EXPIRE_TIMER_ID`） |
 | `0x1D` | 探针公用槽 | LVPRB（当前探针）。同一张卡只放一个探针 | 是 | 仓库外探针 LVPRB（源码不在本仓库） |
-| `0x1E` | AF | 常驻链 | 是 | `EXT/packages/af/af_pkg.py:198` |
-| `0x26` | REMOTE | 常驻轮询，INIT 起占用；v11（现行批 `release-8c77cba8`）OFF 闲置 500 ms、在途／ON 恒 100 ms（ON 100 ms 为原厂状态机采样语义，不缩短）。旧 AUTO 已退役，不得再放入存储卡使用 | 是 | `EXT/packages/remote/remote_pkg.py:109` |
+| `0x1E` | AF | 常驻链 | 是 | `EXT/packages/af/af_pkg.py`（`TIMER_ID`） |
+| `0x26` | REMOTE | 常驻轮询，INIT 起占用；v11（现行批 `release-8c77cba8`）OFF 闲置 500 ms、在途／ON 恒 100 ms（ON 100 ms 为原厂状态机采样语义，不缩短）。旧 AUTO 已退役，不得再放入存储卡使用 | 是 | `EXT/packages/remote/remote_pkg.py`（`TIMER_ID`） |
 
 survive 指启动后打了进出菜单 clear-all 不清除的标记；「—」表示
 本文件未登记该属性，以源码为准。
@@ -89,7 +89,7 @@ input、toplcd、grid、lamp 存储卡指示灯、wide_af 宽区域宿主（十�
 
 ### 菜单 order_key
 
-每包一行、按用途排，一屏八行，DEMO 最后。order_key 只保相对序。
+每包一行、按用途排，一屏八行；日常八包以 LAMP 结尾，DEMO（600，仅源码模板）排在日常八包之后，仓库外探针 LVPRB（800）更在其后。order_key 只保相对序。
 
 | order_key | 包 |
 | --- | --- |
@@ -101,8 +101,8 @@ input、toplcd、grid、lamp 存储卡指示灯、wide_af 宽区域宿主（十�
 | 400 | SOUND 快门声 |
 | 500 | JOY 摇杆操作 |
 | 550 | LAMP 存储卡指示灯 |
-| 600 | DEMO（最后） |
-| 800 | LVPRB |
+| 600 | DEMO（日常八包之后；仅源码模板，不进发布包） |
+| 800 | LVPRB（仓库外探针，排在 DEMO 之后） |
 
 菜单上限 10 行；日常八包 8 行，加 DEMO 9 行，仍留有探针行位置。
 值列 80 像素、半角步进 20，最多 4 字符，列内居中；右侧值一律短写（21:9/2.6/4:3/2.35、.618），
@@ -115,8 +115,8 @@ input、toplcd、grid、lamp 存储卡指示灯、wide_af 宽区域宿主（十�
 | 任务名 | 归属 | 登记处 |
 | --- | --- | --- |
 | `Z6SOUND` | sound 宿主 | `EXT/loader/src/sound_host.py`（`lit_name1`/`lit_name2`） |
-| `Z6PIXEL` | PIXEL | `EXT/packages/pixel/pixel_pkg.py:5437` |
-| `Z6SNDLD` | SOUND 功能包（后台解码） | `EXT/packages/sound/sound_pkg.py:776` |
+| `Z6PIXEL` | PIXEL | `EXT/packages/pixel/pixel_pkg.py`（`pix_ensure_worker`） |
+| `Z6SNDLD` | SOUND 功能包（后台解码） | `EXT/packages/sound/sound_pkg.py`（`snd_ensure_worker`） |
 | `Z6SNDIV` | SOUND 功能包（v9 间隔拍摄轮询，常驻睡眠循环：开关开 500 ms／关 1 s，回调不返回） | `EXT/packages/sound/sound_pkg.py`（`iv_ensure_worker`） |
 | `Z6AFPK` | AF | `EXT/packages/af/af_pkg.py`（`af_ensure_worker`） |
 | `Z6RM` + 模板尾 | REMOTE | `EXT/packages/remote/remote_pkg.py`（`rm_ensure_worker`） |
@@ -129,10 +129,10 @@ REMOTE 只覆写名域前四字节，后四字节仍为原厂任务模板的内�
 
 ### 包 ID（META pkg_id）
 
-同卡重复包 ID 被 loader 以 `S=10` 拒绝。当前九包：SLOW `SLOW`、
+同卡重复包 ID 被 loader 以 `S=10` 拒绝。当前八个日常包加 DEMO 模板：SLOW `SLOW`、
 SOUND `SOUN`、GRID `GRID`、JOY `JOY1`、PIXEL `PIX1`（PIXEL 功能包本身，非探针）、AF `AF01`（`0x41463031`，
 定义在 `af/af_pkg.py`）、REMOTE `REM1`（`0x52454D31`，定义在
-`remote/remote_pkg.py`）、LAMP `LAMP`（`0x4C414D50`）、DEMO `DEM2`。其余常量在
+`remote/remote_pkg.py`）、LAMP `LAMP`（`0x4C414D50`）；DEMO 模板 `DEM2`（仅源码，不进发布包）。其余常量在
 `EXT/loader/src/meta_section.py`：`HOST` 为菜单宿主预登记，
 `SAMP` 为样例夹具，`MENU`/`WL3`/`LV2`/`DEMO`/`HUD1` 为退役
 编号，保留以使旧包被正确拒绝，新包不得复用。新包领取四字符
